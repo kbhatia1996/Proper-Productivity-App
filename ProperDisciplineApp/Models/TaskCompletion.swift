@@ -6,6 +6,7 @@ struct TaskCompletion: Identifiable, Codable {
     let pigeonId: String
     let date: String  // YYYY-MM-DD format
     let isComplete: Bool
+    let shieldProtected: Bool
     let createdAt: Date
     var updatedAt: Date
     
@@ -15,16 +16,18 @@ struct TaskCompletion: Identifiable, Codable {
         case pigeonId = "pigeon_id"
         case date
         case isComplete = "is_complete"
+        case shieldProtected = "shield_protected"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
     
-    init(id: String = UUID().uuidString, taskId: String, pigeonId: String, date: String, isComplete: Bool) {
+    init(id: String = UUID().uuidString, taskId: String, pigeonId: String, date: String, isComplete: Bool, shieldProtected: Bool = false) {
         self.id = id
         self.taskId = taskId
         self.pigeonId = pigeonId
         self.date = date
         self.isComplete = isComplete
+        self.shieldProtected = shieldProtected
         self.createdAt = Date()
         self.updatedAt = Date()
     }
@@ -36,6 +39,7 @@ struct TaskCompletion: Identifiable, Codable {
         pigeonId = try c.decode(String.self, forKey: .pigeonId)
         date = try c.decode(String.self, forKey: .date)
         isComplete = try c.decodeIfPresent(Bool.self, forKey: .isComplete) ?? false
+        shieldProtected = try c.decodeIfPresent(Bool.self, forKey: .shieldProtected) ?? false
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? "\(taskId)_\(pigeonId)_\(date)"
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt

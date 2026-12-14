@@ -183,6 +183,7 @@ private struct CelebrationConfetti: View {
 
 struct CoinShopView: View {
     @EnvironmentObject private var firebaseService: FirebaseService
+    @ObservedObject var taskViewModel: TaskViewModel
     @State private var message: String?
     @State private var isPurchasing = false
     @State private var showHelp = false
@@ -191,7 +192,7 @@ struct CoinShopView: View {
         ("pigeon_aura", "Pigeon Aura", "A glowing companion sigil", "sparkles", 60, false),
         ("pigeon_crown", "Pigeon Crown", "A crown for your companion", "crown.fill", 100, false),
         ("streak_shield", "Streak Shield", "Protect one scheduled day", "shield.lefthalf.filled", 40, false),
-        ("nest_banner", "Nest Banner", "A shared nest cosmetic", "flag.fill", 80, true)
+        ("nest_banner", "Nest Banner", "Gold nest and cover outlines with a star", "flag.fill", 80, true)
     ]
 
     var body: some View {
@@ -222,6 +223,10 @@ struct CoinShopView: View {
                         .font(.system(size: 13))
                         .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.7))
 
+                    Text("Purchased cosmetics stay yours. Aura and crown rest after 3 scheduled days with no check-ins; one check-in restores them. The banner rests after 3 shared-task days with no check-ins from either partner; one shared check-in restores it. Unscheduled and shield-protected days are skipped. Today never counts as missed. Coins, achievements, shields, and cover photos are never removed.")
+                        .font(.system(size: 12))
+                        .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.7))
+
                     if showHelp {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Icon guide").font(.headline)
@@ -243,6 +248,8 @@ struct CoinShopView: View {
                                 ? firebaseService.currentNest?.unlockedCosmetics.contains(item.id) == true
                                 : firebaseService.currentPigeon?.unlockedCosmetics.contains(item.id) == true
                         )
+                        let activity = item.nest ? taskViewModel.nestCosmeticActivity : taskViewModel.personalCosmeticActivity
+                        let status = activity == .paused ? "Owned - Resting" : activity == .unknown ? "Owned - Checking activity" : "Owned - Active"
                         HStack(spacing: 12) {
                             Image(systemName: item.icon)
                                 .font(.system(size: 22))
@@ -254,6 +261,11 @@ struct CoinShopView: View {
                                 Text(item.detail).font(.system(size: 12))
                                 Text(item.nest ? "Nest coins" : "Personal coins")
                                     .font(.system(size: 11, weight: .semibold))
+                                if owned {
+                                    Text(status)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(SoloLevellingTheme.brightGold)
+                                }
                             }
                             .foregroundColor(SoloLevellingTheme.silverWhite)
                             Spacer(minLength: 4)
@@ -266,7 +278,7 @@ struct CoinShopView: View {
                                 .clipShape(Capsule())
                                 .disabled(isPurchasing || owned)
                                 .accessibilityLabel(owned
-                                    ? "\(item.title), owned"
+                                    ? "\(item.title), \(status)"
                                     : "Buy \(item.title) for \(item.cost) \(item.nest ? "nest" : "personal") coins")
                         }
                         .themeCard()

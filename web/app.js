@@ -27,7 +27,7 @@ import {
   updateDoc,
   where,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { streak, chestReward, transactionVersion } from "./motivation.mjs";
+import { streak, chestReward, transactionVersion, cosmeticActivity } from "./motivation.mjs";
 import { coverImageSource, prepareCoverPhoto, coverLayout, coverImageStyle, coverFrame, panCover } from "./nest-cover.mjs";
 
 const root = document.querySelector("#app");
@@ -54,9 +54,11 @@ const state = {
   profile: null,
   nest: null,
   tasks: [],
+  tasksLoaded: false,
   completions: {},
   claims: null,
   completionErrors: {},
+  unverifiedHistories: {},
   screen: "home",
   filter: "both",
   calendarDate: new Date(),
@@ -135,8 +137,10 @@ function clearListeners() {
   completionListeners = new Map();
   state.profile = state.nest = null;
   state.tasks = [];
+  state.tasksLoaded = false;
   state.completions = {};
   state.completionErrors = {};
+  state.unverifiedHistories = {};
   state.claims = null;
   state.pendingChest = null;
 }
@@ -467,11 +471,15 @@ function renderHome() {
   const atRisk = scheduled.some((task) => state.completions[task.id] && taskStreak(task).isAtRisk);
   const together = scheduled.some((task) => task.task_type === "shared" && progressFor(task).total === 2 && progressFor(task).done === 2);
   const cosmetics = state.profile.unlocked_cosmetics || [];
+  const personalActivity = rewardActivity(false);
+  const nestActivity = rewardActivity(true);
+  const banner = (state.nest.unlocked_cosmetics || []).includes("nest_banner") && nestActivity !== "paused";
+  const personalResting = personalActivity === "paused" && cosmetics.some((id) => ["pigeon_aura", "pigeon_crown"].includes(id));
   const unlocked = new Set((state.profile.achievements || []).map((item) => item.type));
   return `
     <section class="welcome-row"><div><p class="eyebrow"><span class="eyebrow-dot"></span> YOUR DAILY QUEST</p><h1>Good things grow<br />with <span>consistency.</span></h1><p class="muted">Every check-in is a promise you keep to yourself.</p></div><div class="level-card"><div class="level-orb">✦</div><div><small>YOUR LEVEL</small><b>${escapeHtml(consistencyLabel(state.profile.total_tasks_completed || 0))}</b><span>${Number(state.profile.total_tasks_completed || 0)} total check-ins</span></div></div></section>
-    <section class="nest-cover-card" aria-label="Shared nest cover">
-      <div class="nest-cover-photo">${state.coverSource ? `<img src="${escapeHtml(state.coverSource)}" style="${coverImageStyle(coverLayout(state.coverData))}" alt="Shared nest cover photo" />` : `<span>${state.coverLoading ? "Loading cover…" : "Your shared space"}</span>`}</div>
+    <section class="nest-cover-card ${banner ? "nest-banner" : ""}" aria-label="Shared nest cover">
+      <div class="nest-cover-photo">${state.coverSource ? `<img src="${escapeHtml(state.coverSource)}" style="${coverImageStyle(coverLayout(state.coverData))}" alt="Shared nest cover photo" />` : `<span>${state.coverLoading ? "Loading cover…" : "Your shared space"}</span>`}${banner ? `<span class="cover-star" role="img" aria-label="Nest Banner active">✦</span>` : ""}</div>
       <div class="nest-cover-details"><div><h2>${escapeHtml(state.nest.name)}</h2><p id="cover-hint">Only nest members can see this photo. Drag and zoom to frame it before saving; either member can change it.</p></div>
       <details class="cover-menu"><summary class="icon-button" data-action="cover-options" aria-label="Cover photo options" title="Cover photo options" aria-disabled="${state.coverBusy || state.coverLoading}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
       <div class="cover-menu-panel" role="group" aria-label="Cover photo actions"><button data-action="choose-cover" ${state.coverBusy || state.coverLoading ? "disabled" : ""}>${state.coverSource ? "Change cover photo" : "Add cover photo"}</button>${state.coverSource ? `<button data-action="edit-cover" ${state.coverBusy || state.coverLoading ? "disabled" : ""}>Adjust cover</button>` : ""}${state.coverSource || state.coverError ? `<button class="danger" data-action="remove-cover" ${state.coverBusy || state.coverLoading ? "disabled" : ""}>Remove cover photo</button>` : ""}</div></details></div>
@@ -480,10 +488,10 @@ function renderHome() {
     </section>
     <section class="summary-grid">
       <article class="summary-card progress-summary"><div class="summary-top"><span class="summary-icon">◉</span><span class="summary-caption">TODAY'S PROGRESS</span><span class="summary-date">${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date())}</span></div><div class="summary-value">${doneCount}<span> / ${scheduled.length}</span></div><p>${scheduled.length ? `${progress}% of today complete` : "Add a goal to get started"}</p><div class="summary-progress"><span style="width:${progress}%"></span></div></article>
-      <article class="summary-card partner-summary ${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "nest-banner" : ""}"><div class="summary-top"><span class="summary-icon">♡</span><span class="summary-caption">YOUR NEST</span><span class="nest-status">${members.length === 2 ? "TOGETHER" : "WAITING"}</span></div><div class="nest-name">${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "✦ " : ""}${escapeHtml(state.nest.name)}</div><p>${members.length === 2 ? "Your partner is in your corner." : "Invite your person to join you."}</p><div class="invite-row"><span>INVITE CODE <b>${escapeHtml(code)}</b></span><button data-action="copy-code" title="Copy invite code">⧉</button></div></article>
+      <article class="summary-card partner-summary ${banner ? "nest-banner" : ""}"><div class="summary-top"><span class="summary-icon">♡</span><span class="summary-caption">YOUR NEST</span><span class="nest-status">${members.length === 2 ? "TOGETHER" : "WAITING"}</span></div><div class="nest-name">${banner ? "✦ " : ""}${escapeHtml(state.nest.name)}</div><p>${members.length === 2 ? "Your partner is in your corner." : "Invite your person to join you."}</p><div class="invite-row"><span>INVITE CODE <b>${escapeHtml(code)}</b></span><button data-action="copy-code" title="Copy invite code">⧉</button></div></article>
     </section>
     <section class="section-heading"><div><p class="eyebrow">MAKE TODAY COUNT</p><h2>Today's goals <span class="count-badge">${scheduled.length}</span></h2></div><button class="button primary" data-action="new-task"><span>＋</span> New goal</button></section>
-    <section class="motivation-bar"><div class="companion ${atRisk ? "at-risk" : together ? "together" : ""} ${cosmetics.includes("pigeon_aura") ? "aura" : ""}" aria-label="${atRisk ? "Pigeon resting, streak at risk" : together ? "Pigeons celebrating together" : "Happy pigeon companion"}">${cosmetics.includes("pigeon_crown") ? "👑" : ""}${escapeHtml(avatarEmoji(state.profile.avatar))}${together ? "✨" : ""}</div><div><b>${atRisk ? "A streak needs a little care" : together ? "A shared victory!" : "Your companion is cheering you on"}</b><p>A little progress, every day.</p><button class="text-button" data-action="reminders">${state.remindersEnabled ? "Turn off browser reminders" : "Enable browser reminders"}</button></div><button class="button secondary" data-action="shop">Reward shop</button></section>
+    <section class="motivation-bar"><div class="companion ${atRisk ? "at-risk" : together ? "together" : ""} ${cosmetics.includes("pigeon_aura") && personalActivity !== "paused" ? "aura" : ""}" aria-label="${atRisk ? "Pigeon resting, streak at risk" : together ? "Pigeons celebrating together" : "Happy pigeon companion"}">${cosmetics.includes("pigeon_crown") && personalActivity !== "paused" ? "👑" : ""}${escapeHtml(avatarEmoji(state.profile.avatar))}${together ? "✨" : ""}</div><div><b>${atRisk ? "A streak needs a little care" : together ? "A shared victory!" : "Your companion is cheering you on"}</b><p>${personalResting ? "Your cosmetics are resting. One check-in wakes them up." : "A little progress, every day."}${nestActivity === "paused" && (state.nest.unlocked_cosmetics || []).includes("nest_banner") ? " Your banner is resting; either partner can restore it with a shared check-in." : ""}</p><button class="text-button" data-action="reminders">${state.remindersEnabled ? "Turn off browser reminders" : "Enable browser reminders"}</button></div><button class="button secondary" data-action="shop">Reward shop</button></section>
     ${state.pendingChest ? `<div class="alert error">Your checkpoint chest could not be awarded. <button class="text-button retry-chest" data-action="retry-chest">Retry chest</button></div>` : ""}
     <section class="task-list pathway">${scheduled.length ? scheduled.map((task) => taskCard(task, task.id === nextId)).join("") : `<div class="empty-state"><span>✦</span><h3>Your first goal starts here</h3><p>Choose one small habit you want to make part of your day.</p><button class="button primary" data-action="new-task">Create your first goal ↗</button></div>`}</section>
     <section class="achievement-shelf"><p class="eyebrow">YOUR MILESTONES</p><h2>Achievements</h2><div>${[["first_check_in", "First Flight"], ["first_shared_completion", "In Sync"], ["seven_day_streak", "Seven-Day Momentum"], ["first_checkpoint", "First Milestone"]].map(([type, title]) => `<span class="${unlocked.has(type) ? "unlocked" : ""}">${unlocked.has(type) ? "✦" : "◇"} ${title}</span>`).join("")}</div></section>
@@ -494,17 +502,33 @@ const shopItems = [
   { id: "pigeon_aura", title: "Pigeon Aura", detail: "A glowing companion sigil", icon: "✨", price: 60, nest: false },
   { id: "pigeon_crown", title: "Pigeon Crown", detail: "A crown for your companion", icon: "👑", price: 100, nest: false },
   { id: "streak_shield", title: "Streak Shield", detail: "Protect one scheduled day", icon: "🛡", price: 40, nest: false },
-  { id: "nest_banner", title: "Nest Banner", detail: "A shared nest cosmetic", icon: "🚩", price: 80, nest: true },
+  { id: "nest_banner", title: "Nest Banner", detail: "Gold nest and cover outlines with a star", icon: "🚩", price: 80, nest: true },
 ];
+
+function rewardActivity(shared) {
+  if (!state.tasksLoaded) return "unknown";
+  const histories = Object.fromEntries(Object.entries(state.completions)
+    .filter(([id]) => !state.completionErrors[id] && !state.unverifiedHistories[id])
+    .map(([id, items]) => [id, Object.values(items)]));
+  return cosmeticActivity(state.tasks, histories, {
+    pigeonId: state.user.uid,
+    memberIds: state.nest.pigeons || [],
+    shieldedDates: state.profile.shielded_dates || [],
+    shared,
+  });
+}
 
 function renderShop() {
   const help = `<section class="shop-help" id="shop-icon-guide" ${state.shopHelp ? "" : "hidden"}><h2>Icon guide</h2><ul><li><span aria-hidden="true">◉</span> Personal coins: spend on pigeon items and shields.</li><li><span aria-hidden="true">⌂</span> Nest coins: spend on shared nest items.</li>${shopItems.map((item) => `<li><span aria-hidden="true">${item.icon}</span> ${item.title}: ${item.detail}.</li>`).join("")}</ul></section>`;
   return `<section class="shop-heading"><div><p class="eyebrow">YOUR REWARDS</p><h1>Reward shop</h1><p class="muted">Spend your coins on a little something for your journey.</p></div><button class="icon-button shop-help-button" data-action="shop-help" aria-label="Explain shop icons" aria-expanded="${state.shopHelp}" aria-controls="shop-icon-guide">?</button></section>
+    <p class="reward-policy">Purchased cosmetics stay yours. Aura and crown rest after 3 scheduled days with no check-ins; one check-in restores them. The banner rests after 3 shared-task days with no check-ins from either partner; one shared check-in restores it. Unscheduled and shield-protected days are skipped. Today is never counted as missed. Coins, achievements, shields, and cover photos are never removed.</p>
     ${help}
     <section class="shop-list" aria-label="Shop items">${shopItems.map((item) => {
     const cosmetics = (item.nest ? state.nest.unlocked_cosmetics : state.profile.unlocked_cosmetics) || [];
     const owned = item.id !== "streak_shield" && cosmetics.includes(item.id);
-    return `<article class="shop-item"><span class="shop-item-icon" aria-hidden="true">${item.icon}</span><div class="shop-item-details"><h2>${item.title}</h2><p>${item.detail}</p><small>${item.nest ? "Nest coins" : "Personal coins"}</small></div><button class="button secondary" data-action="purchase" data-item="${item.id}" aria-label="${owned ? `Owned ${item.title}` : `Buy ${item.title} for ${item.price} ${item.nest ? "nest" : "personal"} coins`}" ${state.busy || owned ? "disabled" : ""}>${owned ? "Owned" : `${item.price} coins`}</button></article>`;
+    const activity = rewardActivity(item.nest);
+    const status = owned ? activity === "paused" ? "Owned · Resting" : activity === "unknown" ? "Owned · Checking activity" : "Owned · Active" : "";
+    return `<article class="shop-item"><span class="shop-item-icon" aria-hidden="true">${item.icon}</span><div class="shop-item-details"><h2>${item.title}</h2><p>${item.detail}</p><small>${item.nest ? "Nest coins" : "Personal coins"}</small>${status ? `<small class="reward-status">${status}</small>` : ""}</div><button class="button secondary" data-action="purchase" data-item="${item.id}" aria-label="${owned ? `${item.title}, ${status}` : `Buy ${item.title} for ${item.price} ${item.nest ? "nest" : "personal"} coins`}" ${state.busy || owned ? "disabled" : ""}>${owned ? "Owned" : `${item.price} coins`}</button></article>`;
   }).join("")}</section>`;
 }
 
@@ -727,8 +751,10 @@ function subscribeNest(nestId) {
   completionListeners.forEach((unsubscribe) => unsubscribe());
   completionListeners = new Map();
   state.tasks = [];
+  state.tasksLoaded = false;
   state.completions = {};
   state.completionErrors = {};
+  state.unverifiedHistories = {};
   nestUnsubscribe = onSnapshot(doc(db, "nests", nestId), async (snapshot) => {
     if (!snapshot.exists()) {
       state.nest = null;
@@ -754,12 +780,14 @@ function subscribeTasks(nestId) {
         completionListeners.delete(id);
         delete state.completions[id];
         delete state.completionErrors[id];
+        delete state.unverifiedHistories[id];
       }
     });
     for (const task of tasks) {
       if (completionListeners.has(task.id)) continue;
       const completionsQuery = query(collection(db, "task_completions"), where("task_id", "==", task.id));
-      completionListeners.set(task.id, onSnapshot(completionsQuery, (completionSnapshot) => {
+      completionListeners.set(task.id, onSnapshot(completionsQuery, { includeMetadataChanges: true }, (completionSnapshot) => {
+        state.unverifiedHistories[task.id] = completionSnapshot.metadata?.fromCache === true;
         delete state.completionErrors[task.id];
         state.completions[task.id] = Object.fromEntries(completionSnapshot.docs.map((item) => {
           const completion = item.data();
@@ -773,8 +801,12 @@ function subscribeTasks(nestId) {
       }));
     }
     state.tasks = tasks;
+    state.tasksLoaded = true;
     render();
-  }, (error) => showMessage(`Could not load goals. ${friendlyError(error)}`));
+  }, (error) => {
+    state.tasksLoaded = false;
+    showMessage(`Could not load goals. ${friendlyError(error)}`);
+  });
 }
 
 async function createNest(form) {
@@ -964,6 +996,7 @@ async function toggleTask(taskId) {
         pigeon_id: state.user.uid,
         date,
         is_complete: complete,
+        shield_protected: previous.data()?.shield_protected === true,
         created_at: previous.exists() ? previous.data().created_at : now,
         updated_at: now,
       });
@@ -1137,13 +1170,22 @@ async function useShield(task) {
   const shieldKey = `${task.id}_${date}`;
   const profileRef = doc(db, "pigeons", state.user.uid);
   const eventRef = doc(db, "coin_transactions", `shield_use_${state.user.uid}_${shieldKey}`);
+  const completionId = `${task.id}_${state.user.uid}_${date}`;
+  const completionRef = doc(db, "task_completions", completionId);
   await runTransaction(db, async (transaction) => {
     const profile = await transaction.get(profileRef);
     const event = await transaction.get(eventRef);
+    const completion = await transaction.get(completionRef);
     if (!profile.exists()) throw new Error("Your profile could not be found.");
     if ((profile.data().streak_shields || 0) < 1) throw new Error("You don't have a streak shield available.");
     if ((profile.data().shielded_dates || []).includes(shieldKey) || event.exists()) throw new Error("A shield has already been used for this task today.");
     transaction.update(profileRef, { streak_shields: increment(-1), shielded_dates: arrayUnion(shieldKey) });
+    transaction.set(completionRef, {
+      id: completionId, task_id: task.id, pigeon_id: state.user.uid, date,
+      is_complete: completion.data()?.is_complete === true, shield_protected: true,
+      created_at: completion.data()?.created_at || new Date(),
+      updated_at: completion.data()?.updated_at || new Date(),
+    }, { merge: true });
     transaction.set(eventRef, { pigeon_id: state.user.uid, nest_id: task.nest_id, scope: "pigeon", amount: 0, reason: "streak_shield_used", item_id: "streak_shield", shielded_date: date, task_id: task.id, created_at: new Date() });
   });
 }
@@ -1517,4 +1559,18 @@ async function start() {
 }
 
 start();
-setInterval(maybeSendReminder, 60_000);
+let lastActivityDate = localDateKey(new Date());
+function refreshActivityDate() {
+  const date = localDateKey(new Date());
+  if (date !== lastActivityDate) {
+    lastActivityDate = date;
+    render();
+  }
+}
+setInterval(() => {
+  refreshActivityDate();
+  maybeSendReminder();
+}, 60_000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshActivityDate();
+});

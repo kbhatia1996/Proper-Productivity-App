@@ -412,7 +412,7 @@ class FirebaseService: NSObject, ObservableObject {
                 .whereField("nest_id", isEqualTo: nestId)
                 .getDocuments()
             
-            return querySnapshot.documents.compactMap { try? $0.data(as: Task.self) }
+            return try querySnapshot.documents.map { try $0.data(as: Task.self) }
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -496,6 +496,7 @@ class FirebaseService: NSObject, ObservableObject {
                         "pigeon_id": pigeonId,
                         "date": date,
                         "is_complete": isComplete,
+                        "shield_protected": completion.data()?["shield_protected"] as? Bool ?? false,
                         "created_at": createdAt,
                         "updated_at": now
                     ], forDocument: completionRef)
@@ -772,11 +773,14 @@ class FirebaseService: NSObject, ObservableObject {
         let pigeonRef = db.collection("pigeons").document(pigeonId)
         let shieldKey = "\(taskId)_\(date)"
         let eventRef = db.collection("coin_transactions").document("shield_use_\(pigeonId)_\(shieldKey)")
+        let completionId = "\(taskId)_\(pigeonId)_\(date)"
+        let completionRef = db.collection("task_completions").document(completionId)
         do {
             let result = try await runTransaction { transaction, errorPointer in
                 do {
                     let profileSnapshot = try transaction.getDocument(pigeonRef)
                     let event = try transaction.getDocument(eventRef)
+                    let completion = try transaction.getDocument(completionRef)
                     let profile = try profileSnapshot.data(as: Pigeon.self)
                     guard profile.streakShields > 0 else {
                         throw NSError(domain: "FirebaseService", code: 402, userInfo: [
@@ -788,6 +792,17 @@ class FirebaseService: NSObject, ObservableObject {
                         "streak_shields": FieldValue.increment(Int64(-1)),
                         "shielded_dates": FieldValue.arrayUnion([shieldKey])
                     ], forDocument: pigeonRef)
+                    // A non-completing marker lets nest members honor shields without reading private profiles.
+                    transaction.setData([
+                        "id": completionId,
+                        "task_id": taskId,
+                        "pigeon_id": pigeonId,
+                        "date": date,
+                        "is_complete": completion.data()?["is_complete"] as? Bool ?? false,
+                        "shield_protected": true,
+                        "created_at": completion.data()?["created_at"] ?? Date(),
+                        "updated_at": completion.data()?["updated_at"] ?? Date()
+                    ], forDocument: completionRef, merge: true)
                     transaction.setData([
                         "pigeon_id": pigeonId,
                         "nest_id": profile.nestId ?? "",
@@ -957,11 +972,35 @@ class FirebaseService: NSObject, ObservableObject {
                 .whereField("pigeon_id", isEqualTo: pigeonId)
                 .getDocuments()
             
-            return querySnapshot.documents.compactMap { try? $0.data(as: TaskCompletion.self) }
+            return try querySnapshot.documents.map { try $0.data(as: TaskCompletion.self) }
         } catch {
             errorMessage = error.localizedDescription
             return nil
         }
+    }
+
+    @MainActor
+    func observeCompletions(taskId: String, onChange: @escaping @MainActor (Result<[TaskCompletion], Error>) -> Void) -> () -> Void {
+        let listener = db.collection("task_completions")
+            .whereField("task_id", isEqualTo: taskId)
+            .addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
+                let result: Result<[TaskCompletion], Error>
+                if let error {
+                    result = .failure(error)
+                } else if snapshot?.metadata.isFromCache == true {
+                    result = .failure(NSError(domain: "FirebaseService", code: 503, userInfo: [
+                        NSLocalizedDescriptionKey: "Connect to verify reward activity. Cached history is not counted as missed days."
+                    ]))
+                } else if let snapshot {
+                    result = Result { try snapshot.documents.map { try $0.data(as: TaskCompletion.self) } }
+                } else {
+                    result = .failure(NSError(domain: "FirebaseService", code: 500, userInfo: [
+                        NSLocalizedDescriptionKey: "Check-in history was unavailable."
+                    ]))
+                }
+                _Concurrency.Task { @MainActor in onChange(result) }
+            }
+        return { listener.remove() }
     }
     
     // MARK: - Helper Functions

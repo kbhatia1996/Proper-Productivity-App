@@ -4,6 +4,7 @@ struct MainTabView: View {
     @EnvironmentObject var firebaseService: FirebaseService
     @StateObject private var taskViewModel = TaskViewModel()
     @State private var selectedTab: Tab = .home
+    @Environment(\.scenePhase) private var scenePhase
 
     private enum Tab: Hashable {
         case home, activity, shop
@@ -26,6 +27,22 @@ struct MainTabView: View {
                 .background(SoloLevellingTheme.darkPurple)
             }
 
+            if let error = taskViewModel.cosmeticActivityError {
+                VStack(spacing: 4) {
+                    Text(error).font(.caption)
+                    Button("Retry reward activity") {
+                        _Concurrency.Task { @MainActor in
+                            if let nestId = firebaseService.currentNest?.id {
+                                await taskViewModel.fetchTasks(nestId: nestId)
+                            }
+                        }
+                    }
+                    .font(.caption)
+                }
+                .foregroundColor(SoloLevellingTheme.warningOrange)
+                .padding(8)
+            }
+
             TabView(selection: $selectedTab) {
                 DashboardView(taskViewModel: taskViewModel, onOpenShop: { selectedTab = .shop })
                     .tabItem { Label("Home", systemImage: "house.fill") }
@@ -35,13 +52,30 @@ struct MainTabView: View {
                     .tabItem { Label("Activity", systemImage: "calendar") }
                     .tag(Tab.activity)
 
-                CoinShopView()
+                CoinShopView(taskViewModel: taskViewModel)
                     .tabItem { Label("Shop", systemImage: "bag.fill") }
                     .tag(Tab.shop)
             }
             .tint(SoloLevellingTheme.brightGold)
         }
         .background(SoloLevellingTheme.deepBlack.ignoresSafeArea())
+        .task(id: "\(firebaseService.currentPigeon?.id ?? "")_\(firebaseService.currentNest?.id ?? "")") {
+            if let nestId = firebaseService.currentNest?.id {
+                await taskViewModel.fetchTasks(nestId: nestId)
+            }
+        }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now in
+            taskViewModel.updateCosmeticActivity(now: now)
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { taskViewModel.updateCosmeticActivity() }
+        }
+        .onChange(of: firebaseService.currentPigeon?.shieldedDates) { _ in
+            taskViewModel.updateCosmeticActivity()
+        }
+        .onChange(of: firebaseService.currentNest?.pigeons) { _ in
+            taskViewModel.updateCosmeticActivity()
+        }
     }
 
     private func walletItem(_ text: String, icon: String, accessibility: String) -> some View {

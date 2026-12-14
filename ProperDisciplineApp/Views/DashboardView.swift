@@ -23,8 +23,8 @@ struct DashboardView: View {
                             PigeonCompanionView(
                                 emoji: pigeon.avatarEmoji,
                                 mood: .idle,
-                                hasAura: pigeon.unlockedCosmetics.contains("pigeon_aura"),
-                                hasCrown: pigeon.unlockedCosmetics.contains("pigeon_crown")
+                                hasAura: pigeon.unlockedCosmetics.contains("pigeon_aura") && taskViewModel.personalCosmeticActivity != .paused,
+                                hasCrown: pigeon.unlockedCosmetics.contains("pigeon_crown") && taskViewModel.personalCosmeticActivity != .paused
                             )
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(pigeon.name)
@@ -66,12 +66,13 @@ struct DashboardView: View {
                     }
                     
                     if let nest = firebaseService.currentNest {
+                        let bannerActive = nest.unlockedCosmetics.contains("nest_banner") && taskViewModel.nestCosmeticActivity != .paused
                         VStack(spacing: 12) {
-                            NestCoverView(nestId: nest.id)
+                            NestCoverView(nestId: nest.id, hasBanner: bannerActive)
                                 .id(nest.id)
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(nest.name)
+                                    Text("\(bannerActive ? "✦ " : "")\(nest.name)")
                                         .font(.system(size: 14, weight: .semibold))
                                         .foregroundColor(SoloLevellingTheme.silverWhite)
                                     Text("Invite: \(nest.inviteCode)")
@@ -79,19 +80,34 @@ struct DashboardView: View {
                                         .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.6))
                                 }
                                 Spacer()
-                                Image(systemName: nest.unlockedCosmetics.contains("nest_banner") ? "flag.fill" : "house.fill")
+                                Image(systemName: bannerActive ? "flag.fill" : "house.fill")
                                     .font(.system(size: 20))
                                     .foregroundColor(SoloLevellingTheme.progressAccent)
                             }
                         }
                         .padding()
                         .themeCard()
+                        .overlay {
+                            if bannerActive {
+                                RoundedRectangle(cornerRadius: SoloLevellingTheme.cornerRadius)
+                                    .strokeBorder(SoloLevellingTheme.brightGold, lineWidth: 2)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                     }
                 }
                 .padding()
                 
                 if let pigeon = firebaseService.currentPigeon {
                     achievementShelf(pigeon.achievements)
+                        .padding(.horizontal)
+                }
+                if (taskViewModel.personalCosmeticActivity == .paused
+                    && firebaseService.currentPigeon?.unlockedCosmetics.contains(where: { ["pigeon_aura", "pigeon_crown"].contains($0) }) == true)
+                    || (taskViewModel.nestCosmeticActivity == .paused && firebaseService.currentNest?.unlockedCosmetics.contains("nest_banner") == true) {
+                    Text("Cosmetics are resting, not lost. One check-in restores your aura and crown; either partner's shared check-in restores the banner.")
+                        .font(.caption)
+                        .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.7))
                         .padding(.horizontal)
                 }
 
@@ -140,6 +156,7 @@ struct DashboardView: View {
                                 TaskCardView(
                                     task: task,
                                     allTasks: taskViewModel.tasks,
+                                    cosmeticsActive: taskViewModel.personalCosmeticActivity != .paused,
                                     isNextNode: task.id == todayTasks.first(where: { !completedTodayTaskIDs.contains($0.id) })?.id,
                                     onStateChange: { taskId, isComplete in
                                         if isComplete {
@@ -179,9 +196,8 @@ struct DashboardView: View {
             }
         }
         .onAppear {
-            if let nestId = firebaseService.currentNest?.id {
+            if firebaseService.currentNest != nil {
                 _Concurrency.Task { @MainActor in
-                    await taskViewModel.fetchTasks(nestId: nestId)
                     await refreshRewardReminder()
                 }
             }
@@ -270,6 +286,7 @@ struct DashboardView: View {
 struct TaskCardView: View {
     let task: Task
     let allTasks: [Task]
+    let cosmeticsActive: Bool
     let isNextNode: Bool
     let onStateChange: (String, Bool) -> Void
     let onCelebration: (CelebrationMoment) -> Void
@@ -302,8 +319,8 @@ struct TaskCardView: View {
                 PigeonCompanionView(
                     emoji: firebaseService.currentPigeon?.avatarEmoji ?? "🐦",
                     mood: companionMood,
-                    hasAura: firebaseService.currentPigeon?.unlockedCosmetics.contains("pigeon_aura") == true,
-                    hasCrown: firebaseService.currentPigeon?.unlockedCosmetics.contains("pigeon_crown") == true
+                    hasAura: firebaseService.currentPigeon?.unlockedCosmetics.contains("pigeon_aura") == true && cosmeticsActive,
+                    hasCrown: firebaseService.currentPigeon?.unlockedCosmetics.contains("pigeon_crown") == true && cosmeticsActive
                 )
                 .scaleEffect(0.78)
                 .frame(width: 44, height: 48)

@@ -66,5 +66,16 @@ final class FirebaseService: NSObject, ObservableObject {
         if failCompletionFetchFor.contains(pigeonId) { return nil }
         return completions[taskId]?[pigeonId] ?? []
     }
+    @MainActor
+    func observeCompletions(taskId: String, onChange: @escaping @MainActor (Result<[TaskCompletion], Error>) -> Void) -> () -> Void {
+        if !failCompletionFetchFor.isEmpty {
+            onChange(.failure(NSError(domain: "LogicHarness", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Check-in history unavailable."
+            ])))
+        } else {
+            onChange(.success(completions[taskId]?.values.flatMap { $0 } ?? []))
+        }
+        return {}
+    }
     func fetchClaimedDeservings(pigeonId: String) async -> [ClaimedDeserving]? { claims }
 }

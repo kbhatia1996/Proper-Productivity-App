@@ -6,6 +6,7 @@ import UIKit
 struct NestCoverView: View {
     @EnvironmentObject var firebaseService: FirebaseService
     let nestId: String
+    var hasBanner = false
     @State private var selection: PhotosPickerItem?
     @State private var isSaving = false
     @State private var showRemoveConfirmation = false
@@ -36,6 +37,23 @@ struct NestCoverView: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    if hasBanner {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(SoloLevellingTheme.brightGold, lineWidth: 2)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if hasBanner {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(SoloLevellingTheme.brightGold)
+                            .padding(10)
+                            .background(SoloLevellingTheme.deepBlack.opacity(0.8), in: Circle())
+                            .padding(6)
+                            .accessibilityLabel("Nest Banner active")
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     Menu {
                         Button {

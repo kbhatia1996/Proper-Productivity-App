@@ -41,6 +41,71 @@ func runAll() async {
     let today = date(2026, 10, 20)           // Tuesday
     let created = date(2026, 10, 1)
 
+    section("Reversible cosmetic activity")
+    do {
+        let daily = task("read", .personal, created: date(2026, 3, 6))
+        let shared = task("shared", .shared, created: date(2026, 3, 6))
+        let theirs = task("theirs", .personal, by: "partner", created: date(2026, 3, 6))
+        let now = date(2026, 3, 9)
+        func activity(_ tasks: [Task], _ history: [String: [TaskCompletion]], at: Date? = nil,
+                      shared: Bool = false, shields: Set<String> = []) -> CosmeticActivity {
+            MotivationSystem.cosmeticActivity(tasks: tasks, completions: history, pigeonId: "me",
+                memberIds: ["me", "partner"], shieldedDates: shields, shared: shared, through: at ?? now, calendar: cal)
+        }
+        func entry(_ day: String, person: String = "me", complete: Bool = true, protected: Bool = false) -> TaskCompletion {
+            TaskCompletion(taskId: "shared", pigeonId: person, date: day, isComplete: complete, shieldProtected: protected)
+        }
+        check(activity([daily], ["read": []], at: date(2026, 3, 8)) == .active, "two missed days do not pause")
+        check(activity([daily], ["read": []]) == .paused, "three days across spring DST pause cosmetics")
+        check(activity([daily], ["read": [entry("2026-03-09")]]) == .active, "today's check-in restores immediately")
+        check(activity([daily], ["read": [entry("2026-03-09", complete: false)]]) == .paused, "undone check-ins do not restore")
+        check(activity([daily], ["read": [entry("2026-03-07")]]) == .active, "a recent check-in breaks inactivity")
+        check(activity([daily], [:]) == .unknown, "missing history is not a missed day")
+        check(activity([], [:]) == .active, "no tasks cannot penalize")
+        check(activity([daily], ["read": []], shields: ["read_2026-03-07"]) == .active, "legacy own shield skips a day")
+        check(activity([daily], ["read": []], shields: ["other_2026-03-07"]) == .paused, "other task's shield cannot protect")
+        check(activity([daily], ["read": []], shields: ["read_2026-03-09"]) == .paused, "a shield cannot restore paused cosmetics")
+        let partner = entry("2026-03-09", person: "partner")
+        check(activity([daily, shared, theirs], ["read": [], "shared": [partner]]) == .paused, "partner cannot restore my cosmetics")
+        check(activity([daily, shared, theirs], ["shared": [partner]], shared: true) == .active, "partner can restore the banner")
+        check(activity([daily, shared], ["read": [entry("2026-03-09")], "shared": []], shared: true) == .paused, "personal check-in cannot restore banner")
+        check(activity([daily], ["read": []], shared: true) == .active, "no shared tasks means no banner penalty")
+        let protection = entry("2026-03-07", person: "partner", complete: false, protected: true)
+        check(activity([shared], ["shared": [protection]], shared: true) == .active, "partner's shield marker skips shared day")
+        check(activity([shared], ["shared": [protection]], at: date(2026, 3, 10), shared: true) == .paused, "shield is skipped rather than resetting inactivity")
+        let weekly = task("weekly", .personal, created: date(2026, 3, 1), freq: .weekly)
+        check(activity([weekly], ["weekly": []], at: date(2026, 3, 15)) == .active, "unscheduled days and today are skipped")
+        check(activity([weekly], ["weekly": []], at: date(2026, 3, 16)) == .paused, "three missed weekly occurrences pause")
+        let future = task("future", .personal, created: date(2027, 1, 1))
+        check(activity([future], ["future": []]) == .active, "days before creation never count")
+        let fall = task("fall", .personal, created: date(2026, 10, 30))
+        check(activity([fall], ["fall": []], at: date(2026, 11, 1)) == .active, "two days across fall DST stay active")
+        check(activity([fall], ["fall": []], at: date(2026, 11, 2)) == .paused, "three days across fall DST pause")
+        for (month, first, second, third) in [(4, 3, 5, 6), (9, 25, 27, 28)] {
+            let nz = task("nz", .personal, created: date(2026, month, first))
+            check(activity([nz], ["nz": []], at: date(2026, month, second)) == .active, "two missed days across Auckland DST stay active")
+            check(activity([nz], ["nz": []], at: date(2026, month, third)) == .paused, "three missed days across Auckland DST pause")
+        }
+        let legacy = Data(#"{"task_id":"read","pigeon_id":"me","date":"2026-03-07","is_complete":false}"#.utf8)
+        check((try? JSONDecoder().decode(TaskCompletion.self, from: legacy).shieldProtected) == false, "legacy check-ins decode without shield marker")
+        let encoded = try! JSONEncoder().encode(protection)
+        check((try? JSONDecoder().decode(TaskCompletion.self, from: encoded).shieldProtected) == true, "shared shield marker survives persistence")
+        let (_, service) = await makeVM(now: now, tasks: [daily])
+        let model = TaskViewModel()
+        await model.fetchTasks(nestId: "n")
+        model.updateCosmeticActivity(now: now)
+        check(model.personalCosmeticActivity == .paused, "view model derives confirmed inactivity")
+        service.failCompletionFetchFor = ["me"]
+        await model.fetchTasks(nestId: "n")
+        model.updateCosmeticActivity(now: now)
+        check(model.personalCosmeticActivity == .unknown && model.cosmeticActivityError != nil, "listener failure surfaces an error instead of penalizing")
+        service.failCompletionFetchFor = []
+        done("read", "me", 2026, 3, 9, service)
+        await model.fetchTasks(nestId: "n")
+        model.updateCosmeticActivity(now: now)
+        check(model.personalCosmeticActivity == .active && model.cosmeticActivityError == nil, "retry restores verified activity and clears stale errors")
+    }
+
     section("Nest cover payload validation")
     do {
         let layout = NestCover.Layout(positionX: 0.1, positionY: 0.9, zoom: 2.5)

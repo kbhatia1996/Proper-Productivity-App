@@ -93,11 +93,62 @@ enum MotivationSystem {
         return weightedChestRewards[weightedChestRewards.count - 1].reward
     }
 
+    static func cosmeticActivity(
+        tasks: [Task],
+        completions: [String: [TaskCompletion]],
+        pigeonId: String,
+        memberIds: [String],
+        shieldedDates: Set<String> = [],
+        shared: Bool,
+        through now: Date,
+        calendar: Calendar
+    ) -> CosmeticActivity {
+        let relevant = tasks.filter {
+            shared ? $0.taskType == .shared : ($0.taskType == .shared || $0.createdBy == pigeonId)
+        }
+        guard !relevant.isEmpty else { return .active }
+        guard relevant.allSatisfy({ completions[$0.id] != nil }) else { return .unknown }
+        let members = Set(memberIds + [pigeonId])
+        let today = calendar.startOfDay(for: now)
+        guard let earliest = relevant.map({ calendar.startOfDay(for: $0.createdAt) }).min() else { return .active }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        var day = today
+        var missed = 0
+        while day >= earliest {
+            let scheduled = relevant.filter { isScheduled($0, on: day, calendar: calendar) }
+            let key = formatter.string(from: day)
+            let records = scheduled.flatMap { completions[$0.id] ?? [] }.filter {
+                $0.date == key && (shared ? members.contains($0.pigeonId) : $0.pigeonId == pigeonId)
+            }
+            if records.contains(where: \.isComplete) { return .active }
+            let protected = records.contains(where: \.shieldProtected) || scheduled.contains {
+                shieldedDates.contains(key) || shieldedDates.contains("\($0.id)_\(key)")
+            }
+            if day < today && !scheduled.isEmpty && !protected {
+                missed += 1
+                if missed == 3 { return .paused }
+            }
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: day), previous < day else {
+                break
+            }
+            day = previous
+        }
+        return .active
+    }
+
     private static func stableHash(_ value: String) -> UInt64 {
         value.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { hash, byte in
             (hash ^ UInt64(byte)) &* 1_099_511_628_211
         }
     }
+}
+
+enum CosmeticActivity: Equatable {
+    case active, paused, unknown
 }
 
 struct CoinAward: Equatable {

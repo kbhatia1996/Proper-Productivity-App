@@ -43,6 +43,32 @@ export function chestReward(checkInId) {
   return { type: "streak_shield", title: "A streak shield" };
 }
 
+export function cosmeticActivity(tasks, histories, {
+  pigeonId, memberIds = [], shieldedDates = [], shared = false, now = new Date(),
+}) {
+  const relevant = tasks.filter((task) => shared ? task.task_type === "shared" : task.task_type === "shared" || task.created_by === pigeonId);
+  if (!relevant.length) return "active";
+  if (relevant.some((task) => !histories[task.id])) return "unknown";
+  const members = new Set([...memberIds, pigeonId]);
+  const shields = new Set(shieldedDates);
+  const today = dateKey(now);
+  const earliest = relevant.map((task) => dateKey(asDate(task.created_at))).sort()[0];
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let missed = 0;
+  while (dateKey(day) >= earliest) {
+    const key = dateKey(day);
+    const scheduled = relevant.filter((task) => isScheduled(task, day));
+    const records = scheduled.flatMap((task) => histories[task.id])
+      .filter((item) => item.date === key && (shared ? members.has(item.pigeon_id) : item.pigeon_id === pigeonId));
+    if (records.some((item) => item.is_complete)) return "active";
+    const protectedDay = records.some((item) => item.shield_protected) ||
+      scheduled.some((task) => shields.has(key) || shields.has(`${task.id}_${key}`));
+    if (key < today && scheduled.length && !protectedDay && ++missed === 3) return "paused";
+    day.setDate(day.getDate() - 1);
+  }
+  return "active";
+}
+
 export function transactionVersion(value) {
   if (!value) return "legacy";
   const date = asDate(value);
