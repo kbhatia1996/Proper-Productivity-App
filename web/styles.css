@@ -63,9 +63,22 @@
 .achievement-shelf div { display: flex; flex-wrap: wrap; gap: 8px; }
 .achievement-shelf span { padding: 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--quiet); font-size: 11px; }
 .achievement-shelf .unlocked { color: var(--gold-light); border-color: var(--gold); }
-.shop-list { display: grid; gap: 10px; margin-top: 18px; }
-.shop-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; font-size: 13px; }
-.shop-list small { display: block; margin-top: 4px; color: var(--muted); }
+.shop-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.shop-heading h1 { margin: 10px 0; font: 600 clamp(35px, 4vw, 50px) "Space Grotesk", sans-serif; letter-spacing: -2px; }
+.shop-heading .muted { font-size: 12px; }
+.shop-help-button { flex: 0 0 auto; width: 40px; height: 40px; font-size: 20px; font-weight: 700; }
+.shop-help { margin-top: 22px; border: 1px solid var(--border); border-radius: 12px; padding: 18px; background: var(--surface); }
+.shop-help h2 { margin: 0 0 12px; font-size: 15px; }
+.shop-help ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.shop-help li { display: flex; align-items: baseline; gap: 10px; }
+.shop-help li span { width: 24px; flex: 0 0 auto; color: var(--gold); text-align: center; font-size: 16px; }
+.shop-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 24px; }
+.shop-item { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.shop-item-icon { display: grid; width: 45px; height: 45px; flex: 0 0 auto; place-items: center; border-radius: 12px; background: var(--surface-soft); font-size: 23px; }
+.shop-item-details { flex: 1; min-width: 0; }
+.shop-item-details h2 { margin: 0; font-size: 14px; }
+.shop-item-details p { margin: 5px 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.shop-item-details small { color: var(--gold); font-size: 10px; }
 .celebration-screen { position: fixed; z-index: 20; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 30px; background: radial-gradient(circle, #251645, #0d0b12 65%); color: #f4f0f8; text-align: center; }
 .celebration-screen h2 { margin: 0; font: 600 clamp(30px, 6vw, 52px) "Space Grotesk", sans-serif; color: #f4cf83; }
 .celebration-screen p { margin: 0; }
@@ -189,7 +202,12 @@ a { color: inherit; text-decoration: none; }
 .signout-control svg, .signout-mobile svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 .signout-mobile { display: none; width: 32px; height: 32px; }
 .app-main { min-height: 100vh; margin-left: 236px; }
-.topbar { position: sticky; z-index: 1; top: 0; display: flex; height: 68px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); padding: 0 4.4vw; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(16px); }
+.topbar { position: sticky; z-index: 1; top: 0; border-bottom: 1px solid var(--border); padding: 0 4.4vw; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(16px); }
+.topbar-row { display: flex; height: 60px; align-items: center; justify-content: space-between; }
+.wallet-bar { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 0 0 11px; color: var(--gold-light); font-size: 12px; font-weight: 700; }
+.wallet-bar span { white-space: nowrap; }
+.wallet-bar i { color: var(--gold); font-size: 14px; font-style: normal; }
+.wallet-bar small { color: var(--muted); font-size: 10px; font-weight: 600; }
 .breadcrumb { display: flex; align-items: center; gap: 10px; color: var(--quiet); font-size: 11px; }
 .breadcrumb b { color: var(--border); }
 .breadcrumb strong { color: var(--text); font-weight: 600; }
@@ -357,11 +375,14 @@ a { color: inherit; text-decoration: none; }
   .setup-card { padding: 21px; }
   .sidebar { position: fixed; inset: auto 0 0; width: 100%; height: 60px; flex-direction: row; align-items: center; justify-content: center; border-top: 1px solid var(--border); border-right: 0; padding: 5px 15px; background: var(--surface); }
   .sidebar > .brand, .sidebar-label, .sidebar-spacer, .nest-mini, .sidebar-profile { display: none; }
-  .side-nav { width: min(100%, 430px); grid-template-columns: 1fr 1fr; gap: 7px; }
+  .side-nav { width: min(100%, 430px); grid-template-columns: repeat(3, 1fr); gap: 7px; }
   .side-nav button { justify-content: center; padding: 8px; font-size: 10px; }
   .nav-symbol { font-size: 16px; }
   .app-main { margin-left: 0; padding-bottom: 65px; }
-  .topbar { height: 57px; padding: 0 17px; }
+  .topbar { padding: 0 17px; }
+  .topbar-row { height: 51px; }
+  .wallet-bar { justify-content: space-between; gap: 5px; font-size: 11px; }
+  .wallet-bar small { font-size: 9px; }
   .date-pill { font-size: 9px; }
   .topbar-actions { gap: 8px; }
   .signout-mobile { display: grid; }
@@ -388,6 +409,7 @@ a { color: inherit; text-decoration: none; }
   .calendar-day { border-radius: 6px; font-size: 10px; }
   .calendar-legend { gap: 11px; font-size: 8px; }
   .activity-aside { grid-template-columns: 1fr; }
+  .shop-list { grid-template-columns: 1fr; }
   .form-row { grid-template-columns: 1fr; }
   .modal-card { padding: 23px 18px; }
 }

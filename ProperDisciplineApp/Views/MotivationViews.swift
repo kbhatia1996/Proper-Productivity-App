@@ -182,69 +182,115 @@ private struct CelebrationConfetti: View {
 }
 
 struct CoinShopView: View {
-    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var firebaseService: FirebaseService
     @State private var message: String?
     @State private var isPurchasing = false
+    @State private var showHelp = false
 
-    private let items: [(id: String, title: String, detail: String, cost: Int, nest: Bool)] = [
-        ("pigeon_aura", "Pigeon Aura", "A glowing companion sigil", 60, false),
-        ("pigeon_crown", "Pigeon Crown", "A bright milestone accent", 100, false),
-        ("streak_shield", "Streak Shield", "Protect one scheduled day", 40, false),
-        ("nest_banner", "Nest Banner", "A shared nest cosmetic", 80, true)
+    private let items: [(id: String, title: String, detail: String, icon: String, cost: Int, nest: Bool)] = [
+        ("pigeon_aura", "Pigeon Aura", "A glowing companion sigil", "sparkles", 60, false),
+        ("pigeon_crown", "Pigeon Crown", "A crown for your companion", "crown.fill", 100, false),
+        ("streak_shield", "Streak Shield", "Protect one scheduled day", "shield.lefthalf.filled", 40, false),
+        ("nest_banner", "Nest Banner", "A shared nest cosmetic", "flag.fill", 80, true)
     ]
 
     var body: some View {
         ZStack {
             SoloLevellingTheme.deepBlack.ignoresSafeArea()
-            VStack(spacing: 16) {
-                HStack {
-                    Text("Reward Shop")
-                        .font(.system(size: 23, weight: .bold))
-                        .foregroundColor(SoloLevellingTheme.brightGold)
-                    Spacer()
-                    Button("Done") { dismiss() }
-                        .foregroundColor(SoloLevellingTheme.brightGold)
-                }
-                HStack {
-                    Label("\(firebaseService.currentPigeon?.coinBalance ?? 0)", systemImage: "circle.hexagongrid.fill")
-                    Spacer()
-                    Label("\(firebaseService.currentNest?.coinBalance ?? 0) nest", systemImage: "house.fill")
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(SoloLevellingTheme.progressGold)
-                ForEach(items.indices, id: \.self) { index in
-                    let item = items[index]
-                    HStack(spacing: 12) {
-                        Image(systemName: item.nest ? "house.fill" : item.id == "streak_shield" ? "shield.lefthalf.filled" : "sparkles")
-                            .font(.system(size: 22))
-                            .foregroundColor(SoloLevellingTheme.progressAccent)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).font(.system(size: 15, weight: .semibold))
-                            Text(item.detail).font(.system(size: 12)).foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.65))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("REWARDS")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(SoloLevellingTheme.progressAccent)
+                            Text("Reward Shop")
+                                .font(.system(size: 26, weight: .bold))
+                                .foregroundColor(SoloLevellingTheme.brightGold)
                         }
                         Spacer()
-                        Button("\(item.cost)") { purchase(item.id) }
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(SoloLevellingTheme.deepBlack)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(SoloLevellingTheme.brightGold)
-                            .clipShape(Capsule())
-                            .disabled(isPurchasing)
+                        Button { showHelp.toggle() } label: {
+                            Image(systemName: "questionmark.circle")
+                                .font(.system(size: 22))
+                        }
+                        .foregroundColor(SoloLevellingTheme.brightGold)
+                        .accessibilityLabel("Explain shop icons")
+                        .accessibilityValue(showHelp ? "Expanded" : "Collapsed")
                     }
-                    .padding(12)
-                    .themeCard()
-                }
-                if let message {
-                    Text(message)
+
+                    Text("Spend your coins on a little something for your journey.")
                         .font(.system(size: 13))
-                        .foregroundColor(SoloLevellingTheme.warningOrange)
-                        .multilineTextAlignment(.center)
+                        .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.7))
+
+                    if showHelp {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Icon guide").font(.headline)
+                            helpRow("circle.hexagongrid.fill", "Personal coins: spend on pigeon items and shields.")
+                            helpRow("house.fill", "Nest coins: spend on shared nest items.")
+                            ForEach(items.indices, id: \.self) { index in
+                                let item = items[index]
+                                helpRow(item.icon, "\(item.title): \(item.detail).")
+                            }
+                        }
+                        .foregroundColor(SoloLevellingTheme.silverWhite)
+                        .themeCard()
+                    }
+
+                    ForEach(items.indices, id: \.self) { index in
+                        let item = items[index]
+                        let owned = item.id != "streak_shield" && (
+                            item.nest
+                                ? firebaseService.currentNest?.unlockedCosmetics.contains(item.id) == true
+                                : firebaseService.currentPigeon?.unlockedCosmetics.contains(item.id) == true
+                        )
+                        HStack(spacing: 12) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 22))
+                                .foregroundColor(SoloLevellingTheme.progressAccent)
+                                .frame(width: 32)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title).font(.system(size: 15, weight: .semibold))
+                                Text(item.detail).font(.system(size: 12))
+                                Text(item.nest ? "Nest coins" : "Personal coins")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundColor(SoloLevellingTheme.silverWhite)
+                            Spacer(minLength: 4)
+                            Button(owned ? "Owned" : "\(item.cost) coins") { purchase(item.id) }
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(SoloLevellingTheme.deepBlack)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(SoloLevellingTheme.brightGold)
+                                .clipShape(Capsule())
+                                .disabled(isPurchasing || owned)
+                                .accessibilityLabel(owned
+                                    ? "\(item.title), owned"
+                                    : "Buy \(item.title) for \(item.cost) \(item.nest ? "nest" : "personal") coins")
+                        }
+                        .themeCard()
+                    }
+                    if let message {
+                        Text(message)
+                            .font(.system(size: 13))
+                            .foregroundColor(SoloLevellingTheme.warningOrange)
+                            .accessibilityAddTraits(.isStaticText)
+                    }
                 }
-                Spacer(minLength: 0)
+                .padding(20)
             }
-            .padding(20)
+        }
+    }
+
+    private func helpRow(_ icon: String, _ description: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .frame(width: 24)
+                .foregroundColor(SoloLevellingTheme.progressAccent)
+                .accessibilityHidden(true)
+            Text(description)
+                .font(.system(size: 12))
         }
     }
 

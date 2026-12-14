@@ -66,6 +66,7 @@ const state = {
   success: "",
   modalError: "",
   goalDraft: {},
+  shopHelp: false,
   theme: readTheme(),
   remindersEnabled: readReminderPreference(),
 };
@@ -210,7 +211,8 @@ function renderNestSetup() {
 
 function renderApp() {
   const name = escapeHtml(state.profile.name || "Pigeon");
-  const page = state.screen === "activity" ? renderActivity() : renderHome();
+  const page = state.screen === "activity" ? renderActivity() : state.screen === "shop" ? renderShop() : renderHome();
+  const pageTitle = state.screen === "activity" ? "Activity" : state.screen === "shop" ? "Shop" : "Today";
   return `
     <div class="app-shell">
       <aside class="sidebar">
@@ -219,6 +221,7 @@ function renderApp() {
         <nav class="side-nav" aria-label="Main navigation">
           <button data-action="navigate" data-screen="home" class="${state.screen === "home" ? "active" : ""}"><span class="nav-symbol">⌂</span> Today</button>
           <button data-action="navigate" data-screen="activity" class="${state.screen === "activity" ? "active" : ""}"><span class="nav-symbol">▦</span> Activity</button>
+          <button data-action="navigate" data-screen="shop" class="${state.screen === "shop" ? "active" : ""}"><span class="nav-symbol">♧</span> Shop</button>
         </nav>
         <div class="sidebar-spacer"></div>
         <div class="nest-mini"><span class="nest-mini-icon">✦</span><div><b>${escapeHtml(state.nest.name)}</b><small>${state.nest.pigeons?.length || 1} / 2 members</small></div></div>
@@ -226,8 +229,13 @@ function renderApp() {
       </aside>
       <div class="app-main">
         <header class="topbar">
-          <div class="breadcrumb"><span>Workspace</span><b>/</b><strong>${state.screen === "activity" ? "Activity" : "Today"}</strong></div>
-          <div class="topbar-actions"><span class="date-pill"><span class="live-dot"></span>${new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</span><button class="theme-button" data-action="theme" aria-label="Toggle color theme">${state.theme === "dark" ? "☼" : "☾"}</button><div class="user-avatar top-avatar">${escapeHtml(avatarEmoji(state.profile.avatar))}</div><button class="signout-mobile" data-action="signout" aria-label="Sign out" title="Sign out">${signOutIcon}</button></div>
+          <div class="topbar-row"><div class="breadcrumb"><span>Workspace</span><b>/</b><strong>${pageTitle}</strong></div>
+          <div class="topbar-actions"><span class="date-pill"><span class="live-dot"></span>${new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</span><button class="theme-button" data-action="theme" aria-label="Toggle color theme">${state.theme === "dark" ? "☼" : "☾"}</button><div class="user-avatar top-avatar">${escapeHtml(avatarEmoji(state.profile.avatar))}</div><button class="signout-mobile" data-action="signout" aria-label="Sign out" title="Sign out">${signOutIcon}</button></div></div>
+          <div class="wallet-bar" aria-label="Your balances">
+            <span><i aria-hidden="true">◉</i> ${Number(state.profile.coin_balance || 0)} <small>Coins</small></span>
+            <span><i aria-hidden="true">⌂</i> ${Number(state.nest.coin_balance || 0)} <small>Nest coins</small></span>
+            <span><i aria-hidden="true">🛡</i> ${Number(state.profile.streak_shields || 0)} <small>Shields</small></span>
+          </div>
         </header>
         <main class="page-content">
           ${state.error ? `<div class="alert error" role="alert">${escapeHtml(state.error)}<button data-action="dismiss-error" aria-label="Dismiss">×</button></div>` : ""}
@@ -327,11 +335,29 @@ function renderHome() {
       <article class="summary-card partner-summary ${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "nest-banner" : ""}"><div class="summary-top"><span class="summary-icon">♡</span><span class="summary-caption">YOUR NEST</span><span class="nest-status">${members.length === 2 ? "TOGETHER" : "WAITING"}</span></div><div class="nest-name">${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "✦ " : ""}${escapeHtml(state.nest.name)}</div><p>${members.length === 2 ? "Your partner is in your corner." : "Invite your person to join you."}</p><div class="invite-row"><span>INVITE CODE <b>${escapeHtml(code)}</b></span><button data-action="copy-code" title="Copy invite code">⧉</button></div></article>
     </section>
     <section class="section-heading"><div><p class="eyebrow">MAKE TODAY COUNT</p><h2>Today's goals <span class="count-badge">${scheduled.length}</span></h2></div><button class="button primary" data-action="new-task"><span>＋</span> New goal</button></section>
-    <section class="motivation-bar"><div class="companion ${atRisk ? "at-risk" : together ? "together" : ""} ${cosmetics.includes("pigeon_aura") ? "aura" : ""}" aria-label="${atRisk ? "Pigeon resting, streak at risk" : together ? "Pigeons celebrating together" : "Happy pigeon companion"}">${cosmetics.includes("pigeon_crown") ? "👑" : ""}${escapeHtml(avatarEmoji(state.profile.avatar))}${together ? "✨" : ""}</div><div><b>${atRisk ? "A streak needs a little care" : together ? "A shared victory!" : "Your companion is cheering you on"}</b><p>✦ ${Number(state.profile.coin_balance || 0)} coins · ${Number(state.nest.coin_balance || 0)} nest coins · ${Number(state.profile.streak_shields || 0)} shields</p><button class="text-button" data-action="reminders">${state.remindersEnabled ? "Turn off browser reminders" : "Enable browser reminders"}</button></div><button class="button secondary" data-action="shop">Reward shop</button></section>
+    <section class="motivation-bar"><div class="companion ${atRisk ? "at-risk" : together ? "together" : ""} ${cosmetics.includes("pigeon_aura") ? "aura" : ""}" aria-label="${atRisk ? "Pigeon resting, streak at risk" : together ? "Pigeons celebrating together" : "Happy pigeon companion"}">${cosmetics.includes("pigeon_crown") ? "👑" : ""}${escapeHtml(avatarEmoji(state.profile.avatar))}${together ? "✨" : ""}</div><div><b>${atRisk ? "A streak needs a little care" : together ? "A shared victory!" : "Your companion is cheering you on"}</b><p>A little progress, every day.</p><button class="text-button" data-action="reminders">${state.remindersEnabled ? "Turn off browser reminders" : "Enable browser reminders"}</button></div><button class="button secondary" data-action="shop">Reward shop</button></section>
     ${state.pendingChest ? `<div class="alert error">Your checkpoint chest could not be awarded. <button class="text-button retry-chest" data-action="retry-chest">Retry chest</button></div>` : ""}
     <section class="task-list pathway">${scheduled.length ? scheduled.map((task) => taskCard(task, task.id === nextId)).join("") : `<div class="empty-state"><span>✦</span><h3>Your first goal starts here</h3><p>Choose one small habit you want to make part of your day.</p><button class="button primary" data-action="new-task">Create your first goal ↗</button></div>`}</section>
     <section class="achievement-shelf"><p class="eyebrow">YOUR MILESTONES</p><h2>Achievements</h2><div>${[["first_check_in", "First Flight"], ["first_shared_completion", "In Sync"], ["seven_day_streak", "Seven-Day Momentum"], ["first_checkpoint", "First Milestone"]].map(([type, title]) => `<span class="${unlocked.has(type) ? "unlocked" : ""}">${unlocked.has(type) ? "✦" : "◇"} ${title}</span>`).join("")}</div></section>
     <section class="daily-quote"><span>“</span><p>Discipline is choosing what you want most over what you want now.</p><small>YOUR DAILY REMINDER</small></section>`;
+}
+
+const shopItems = [
+  { id: "pigeon_aura", title: "Pigeon Aura", detail: "A glowing companion sigil", icon: "✨", price: 60, nest: false },
+  { id: "pigeon_crown", title: "Pigeon Crown", detail: "A crown for your companion", icon: "👑", price: 100, nest: false },
+  { id: "streak_shield", title: "Streak Shield", detail: "Protect one scheduled day", icon: "🛡", price: 40, nest: false },
+  { id: "nest_banner", title: "Nest Banner", detail: "A shared nest cosmetic", icon: "🚩", price: 80, nest: true },
+];
+
+function renderShop() {
+  const help = `<section class="shop-help" id="shop-icon-guide" ${state.shopHelp ? "" : "hidden"}><h2>Icon guide</h2><ul><li><span aria-hidden="true">◉</span> Personal coins: spend on pigeon items and shields.</li><li><span aria-hidden="true">⌂</span> Nest coins: spend on shared nest items.</li>${shopItems.map((item) => `<li><span aria-hidden="true">${item.icon}</span> ${item.title}: ${item.detail}.</li>`).join("")}</ul></section>`;
+  return `<section class="shop-heading"><div><p class="eyebrow">YOUR REWARDS</p><h1>Reward shop</h1><p class="muted">Spend your coins on a little something for your journey.</p></div><button class="icon-button shop-help-button" data-action="shop-help" aria-label="Explain shop icons" aria-expanded="${state.shopHelp}" aria-controls="shop-icon-guide">?</button></section>
+    ${help}
+    <section class="shop-list" aria-label="Shop items">${shopItems.map((item) => {
+    const cosmetics = (item.nest ? state.nest.unlocked_cosmetics : state.profile.unlocked_cosmetics) || [];
+    const owned = item.id !== "streak_shield" && cosmetics.includes(item.id);
+    return `<article class="shop-item"><span class="shop-item-icon" aria-hidden="true">${item.icon}</span><div class="shop-item-details"><h2>${item.title}</h2><p>${item.detail}</p><small>${item.nest ? "Nest coins" : "Personal coins"}</small></div><button class="button secondary" data-action="purchase" data-item="${item.id}" aria-label="${owned ? `Owned ${item.title}` : `Buy ${item.title} for ${item.price} ${item.nest ? "nest" : "personal"} coins`}" ${state.busy || owned ? "disabled" : ""}>${owned ? "Owned" : `${item.price} coins`}</button></article>`;
+  }).join("")}</section>`;
 }
 
 function renderModal() {
@@ -339,10 +365,6 @@ function renderModal() {
   if (state.modal === "celebration") {
     const moment = state.celebration;
     return `<div class="celebration-screen" role="dialog" aria-modal="true" aria-labelledby="celebration-title"><div class="celebration-confetti" aria-hidden="true">✦ · ✧ · ✦ · ✧ · ✦</div><button class="celebration-skip" data-action="close-modal">Skip</button><div class="celebration-sigil">✦</div><p class="eyebrow">SYSTEM // MILESTONE</p><h2 id="celebration-title">${escapeHtml(moment.title)}</h2><p>${escapeHtml(moment.message)}</p>${moment.reward && moment.opened ? `<p class="chest-reward">CHEST OPENED · ${escapeHtml(moment.reward)}</p>` : ""}<button class="button primary" data-action="${moment.reward && !moment.opened ? "open-chest" : "close-modal"}">${moment.reward && !moment.opened ? "Open chest" : "Continue"}</button></div>`;
-  }
-  if (state.modal === "shop") {
-    const items = [["pigeon_aura", "Pigeon Aura", 60, false], ["pigeon_crown", "Pigeon Crown", 100, false], ["streak_shield", "Streak Shield", 40, false], ["nest_banner", "Nest Banner", 80, true]];
-    return `<div class="modal-backdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shop-title"><button class="modal-close" data-action="close-modal" aria-label="Close">×</button><p class="eyebrow">YOUR REWARDS</p><h2 id="shop-title">Reward shop</h2><p class="muted">${Number(state.profile.coin_balance || 0)} coins · ${Number(state.nest.coin_balance || 0)} nest coins</p>${state.modalError ? `<div class="alert error" role="alert">${escapeHtml(state.modalError)}</div>` : ""}<div class="shop-list">${items.map(([id, title, price, nest]) => `<div><span>✦ ${title}<small>${nest ? "Nest coins" : "Personal coins"}</small></span><button class="button secondary" data-action="purchase" data-item="${id}" ${state.busy ? "disabled" : ""}>${price} coins</button></div>`).join("")}</div></section></div>`;
   }
   if (state.modal === "goal") {
     const draft = state.goalDraft;
@@ -1092,8 +1114,11 @@ root.addEventListener("click", async (event) => {
   } else if (action === "toggle-task") {
     await toggleTask(button.dataset.task);
   } else if (action === "shop") {
-    state.modal = "shop";
-    state.modalError = "";
+    state.screen = "shop";
+    state.error = "";
+    render();
+  } else if (action === "shop-help") {
+    state.shopHelp = !state.shopHelp;
     render();
   } else if (action === "reminders") {
     try {
@@ -1123,7 +1148,6 @@ root.addEventListener("click", async (event) => {
     try {
       if (action === "purchase") {
         await purchaseItem(button.dataset.item);
-        state.modal = null;
         showMessage("Unlocked. Your balance has been updated.", "success");
       } else if (action === "retry-chest") {
         const pending = state.pendingChest;
@@ -1157,8 +1181,7 @@ root.addEventListener("click", async (event) => {
         }
       }
     } catch (error) {
-      if (action === "purchase") state.modalError = friendlyError(error);
-      else state.error = friendlyError(error);
+      state.error = friendlyError(error);
     }
     state.busy = false;
     render();

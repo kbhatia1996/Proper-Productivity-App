@@ -154,6 +154,8 @@ For internal testing distribution:
 
 The responsive website in [`web/`](./web/) uses Firebase Authentication and the same Firestore collections as the iOS app. It supports account sign-in/sign-up, creating or joining a nest, personal and shared daily/weekly goals, check-ins, monthly activity history, a daily pathway, coins, checkpoint chests, deservings, shields, a reward shop and achievements. A Firebase Web app is required in addition to the registered iOS app; both can use the same Firebase project.
 
+Coin balances and available shields appear above the main screens. Open the **Shop** tab to browse rewards; the question-mark button explains the item and balance icons.
+
 1. In Firebase Console, open the same project used by iOS. Under **Project settings → General → Your apps**, select **Add app → Web** and register a web app.
 2. In **Authentication → Sign-in method**, enable **Email/Password** and **Google**. In **Firestore Database → Rules**, publish the current rules from [`firestore.rules`](./firestore.rules). If check-ins show `permission-denied`, confirm these rules are published to the same Firebase project configured for the Web app.
 3. In **Authentication → Settings → Authorized domains**, add the Render domain after the first deployment (for example, `proper-productive-pigeons.onrender.com`).

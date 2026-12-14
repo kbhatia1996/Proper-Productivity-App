@@ -3,9 +3,9 @@ import SwiftUI
 struct DashboardView: View {
     @EnvironmentObject var firebaseService: FirebaseService
     @ObservedObject var taskViewModel: TaskViewModel
+    var onOpenShop: () -> Void = {}
     @State private var showNewTaskSheet = false
     @State private var showSettings = false
-    @State private var showRewardShop = false
     @State private var activeCelebration: CelebrationMoment?
     @State private var completedTodayTaskIDs: Set<String> = []
     @State private var notificationError: String?
@@ -40,22 +40,15 @@ struct DashboardView: View {
                                 }
                             }
                             Spacer()
-                            VStack(spacing: 6) {
-                                Label("\(pigeon.coinBalance)", systemImage: "circle.hexagongrid.fill")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(SoloLevellingTheme.progressGold)
-                                Button {
-                                    showRewardShop = true
-                                } label: {
-                                    Image(systemName: "bag.fill")
-                                        .font(.system(size: 16))
-                                        .foregroundColor(SoloLevellingTheme.brightGold)
-                                        .padding(8)
-                                        .background(SoloLevellingTheme.silverWhite.opacity(0.1))
-                                        .clipShape(Circle())
-                                }
-                                .accessibilityLabel("Open reward shop")
+                            Button(action: onOpenShop) {
+                                Image(systemName: "bag.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundColor(SoloLevellingTheme.brightGold)
+                                    .padding(8)
+                                    .background(SoloLevellingTheme.silverWhite.opacity(0.1))
+                                    .clipShape(Circle())
                             }
+                            .accessibilityLabel("Open reward shop")
                             Button {
                                 showSettings = true
                             } label: {
@@ -81,9 +74,6 @@ struct DashboardView: View {
                                 Text("Invite: \(nest.inviteCode)")
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.6))
-                                Text("\(nest.coinBalance) nest coins")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(SoloLevellingTheme.progressGold)
                             }
                             Spacer()
                             Image(systemName: nest.unlockedCosmetics.contains("nest_banner") ? "flag.fill" : "house.fill")
@@ -201,10 +191,6 @@ struct DashboardView: View {
         }
         .sheet(isPresented: $showSettings) {
             AppearanceSettingsView(taskViewModel: taskViewModel)
-        }
-        .sheet(isPresented: $showRewardShop) {
-            CoinShopView()
-                .environmentObject(firebaseService)
         }
         .fullScreenCover(item: $activeCelebration) { moment in
             MotivationCelebrationView(moment: moment)
