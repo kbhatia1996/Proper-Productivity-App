@@ -45,6 +45,38 @@
 .motivation-bar b { font-size: 13px; }
 .motivation-bar p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
 .nest-banner { border-color: var(--gold); box-shadow: inset 0 3px 0 var(--gold); }
+.nest-cover-card { margin: 28px 0 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.nest-cover-card > .nest-cover-photo { border-radius: 11px 11px 0 0; }
+.nest-cover-photo { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 1; overflow: hidden; min-width: 0; background: linear-gradient(120deg, var(--surface-soft), var(--surface-raised)); color: var(--muted); font-size: 13px; }
+.nest-cover-photo img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.nest-cover-details { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 16px; }
+.nest-cover-details > div { min-width: 0; }
+.nest-cover-details h2 { margin: 0 0 6px; font-size: 18px; }
+.nest-cover-details p { max-width: 470px; margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.cover-menu { position: relative; flex: 0 0 auto; }
+.cover-menu > summary { list-style: none; }
+.cover-menu > summary::-webkit-details-marker { display: none; }
+.cover-menu > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.cover-menu > summary[aria-disabled="true"] { opacity: .55; cursor: wait; }
+.cover-menu > summary svg { width: 20px; height: 20px; }
+.cover-menu-panel { position: absolute; z-index: 6; top: calc(100% + 8px); right: 0; display: grid; min-width: 190px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); box-shadow: var(--shadow); }
+.cover-menu-panel button { border: 0; border-radius: 6px; padding: 11px 12px; background: transparent; color: var(--text); text-align: left; font-size: 12px; cursor: pointer; }
+.cover-menu-panel button:hover, .cover-menu-panel button:focus-visible { background: var(--surface-soft); }
+.cover-menu-panel .danger { color: var(--danger); }
+.nest-cover-card > .alert { margin: 0 16px 12px; }
+.nest-cover-card > .text-button { margin: 0 16px 16px; }
+.cover-editor.modal-card { width: min(760px, 100%); }
+.cover-editor-backdrop { align-items: start; }
+.cover-editor-backdrop > .cover-editor { margin-block: auto; }
+.cover-editor > .muted { font-size: 13px; line-height: 1.6; }
+.cover-editor-stage { position: relative; aspect-ratio: 4 / 3; max-height: 420px; min-height: 180px; overflow: hidden; background: #17141e; }
+#cover-editor-viewport { cursor: grab; touch-action: none; user-select: none; border-radius: 8px; }
+#cover-editor-viewport:active { cursor: grabbing; }
+#cover-editor-viewport img { position: absolute; max-width: none; visibility: hidden; pointer-events: none; }
+.cover-crop-frame { position: absolute; top: 50%; left: 5%; width: 90%; aspect-ratio: 4 / 1; transform: translateY(-50%); border: 2px solid var(--gold-light); box-shadow: 0 0 0 1000px rgba(0, 0, 0, .6); pointer-events: none; }
+.cover-zoom-label { display: flex; justify-content: space-between; margin: 18px 0 10px; font-size: 13px; }
+#cover-zoom { width: 100%; accent-color: var(--gold); }
+.cover-editor-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .alert .retry-chest { position: static; font-size: 12px; }
 .companion { display: grid; width: 58px; height: 58px; flex: 0 0 auto; place-items: center; border-radius: 50%; font-size: 29px; animation: companion-bob 1.4s ease-in-out infinite alternate; }
 .companion.aura { box-shadow: 0 0 18px var(--purple), inset 0 0 0 2px var(--purple); }
@@ -53,7 +85,6 @@
 .pathway { position: relative; padding-left: 26px; }
 .pathway::before { position: absolute; top: 20px; bottom: 20px; left: 8px; border-left: 2px dashed var(--purple); content: ""; opacity: .5; }
 .pathway-node { position: relative; }
-.pathway-node:nth-child(even) { margin-left: min(6%, 45px); }
 .pathway-node::before { position: absolute; left: -25px; top: 28px; width: 12px; height: 12px; border: 2px solid var(--purple); border-radius: 50%; background: var(--bg); content: ""; }
 .pathway-node.is-done::before { background: var(--gold); border-color: var(--gold); }
 .pathway-node.next-node::before { animation: path-pulse 1.3s ease-in-out infinite alternate; }

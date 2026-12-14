@@ -41,6 +41,31 @@ func runAll() async {
     let today = date(2026, 10, 20)           // Tuesday
     let created = date(2026, 10, 1)
 
+    section("Nest cover payload validation")
+    do {
+        let layout = NestCover.Layout(positionX: 0.1, positionY: 0.9, zoom: 2.5)
+        let encodedLayout = try! JSONEncoder().encode(layout)
+        check((try? JSONDecoder().decode(NestCover.Layout.self, from: encodedLayout)) == layout, "crop layout round-trips")
+        let legacy = Data(#"{"image_base64":"/9j/AA==","content_type":"image/jpeg"}"#.utf8)
+        check((try? JSONDecoder().decode(NestCover.Photo.self, from: legacy).layout) == NestCover.Layout(), "legacy covers use centered framing")
+        check(!NestCover.Layout(positionX: -0.1).isValid && !NestCover.Layout(zoom: 4.1).isValid, "invalid framing rejected")
+        let top = NestCover.Layout().panned(deltaX: 1000, deltaY: 1000, imageWidth: 600, imageHeight: 1200, viewportWidth: 400, viewportHeight: 100)
+        check(top.positionX == 0.5 && top.positionY == 0, "portrait drag clamps without drifting on the fitted axis")
+        let desktop = layout.frame(imageWidth: 600, imageHeight: 1200, viewportWidth: 800, viewportHeight: 200)
+        let mobile = layout.frame(imageWidth: 600, imageHeight: 1200, viewportWidth: 320, viewportHeight: 80)
+        check(near(mobile.x, desktop.x * 0.4) && near(mobile.y, desktop.y * 0.4), "crop position is proportional across screen sizes")
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0x00])
+        check((try? NestCover.jpegData(from: jpeg.base64EncodedString())) == jpeg, "cover JPEG payload decodes")
+        var oversized = Data(repeating: 0, count: NestCover.maxBytes + 1)
+        oversized.replaceSubrange(0..<3, with: [0xFF, 0xD8, 0xFF])
+        let atLimit = Data(oversized.prefix(NestCover.maxBytes))
+        check((try? NestCover.jpegData(from: atLimit.base64EncodedString())) == atLimit, "cover payload at the exact limit is accepted")
+        for invalid in ["https://example.com/photo.jpg", "not-base64", Data([1, 2, 3, 4]).base64EncodedString(),
+                        oversized.base64EncodedString()] {
+            check((try? NestCover.jpegData(from: invalid)) == nil, "invalid or oversized cover is rejected")
+        }
+    }
+
     section("Month grid & weekday alignment")
     do {
         let (vm, _) = await makeVM(now: today, tasks: [task("read", .personal, created: created)])

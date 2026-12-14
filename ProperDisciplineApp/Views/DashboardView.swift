@@ -17,7 +17,7 @@ struct DashboardView: View {
             
             VStack(spacing: 0) {
                 // Header with Nest & Pigeon Info
-                VStack(spacing: 12) {
+                VStack(spacing: firebaseService.nestCoverImage == nil ? 12 : 24) {
                     if let pigeon = firebaseService.currentPigeon {
                         HStack {
                             PigeonCompanionView(
@@ -66,19 +66,23 @@ struct DashboardView: View {
                     }
                     
                     if let nest = firebaseService.currentNest {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(nest.name)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(SoloLevellingTheme.silverWhite)
-                                Text("Invite: \(nest.inviteCode)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.6))
+                        VStack(spacing: 12) {
+                            NestCoverView(nestId: nest.id)
+                                .id(nest.id)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(nest.name)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(SoloLevellingTheme.silverWhite)
+                                    Text("Invite: \(nest.inviteCode)")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.6))
+                                }
+                                Spacer()
+                                Image(systemName: nest.unlockedCosmetics.contains("nest_banner") ? "flag.fill" : "house.fill")
+                                    .font(.system(size: 20))
+                                    .foregroundColor(SoloLevellingTheme.progressAccent)
                             }
-                            Spacer()
-                            Image(systemName: nest.unlockedCosmetics.contains("nest_banner") ? "flag.fill" : "house.fill")
-                                .font(.system(size: 20))
-                                .foregroundColor(SoloLevellingTheme.progressAccent)
                         }
                         .padding()
                         .themeCard()
@@ -132,27 +136,23 @@ struct DashboardView: View {
                             }
                             .padding(.horizontal, 12)
 
-                            ForEach(todayTasks.indices, id: \.self) { index in
-                                let task = todayTasks[index]
-                                HStack(spacing: 0) {
-                                    if index.isMultiple(of: 2) { Spacer(minLength: 30) }
-                                    TaskCardView(
-                                        task: task,
-                                        allTasks: taskViewModel.tasks,
-                                        isNextNode: task.id == todayTasks.first(where: { !completedTodayTaskIDs.contains($0.id) })?.id,
-                                        onStateChange: { taskId, isComplete in
-                                            if isComplete {
-                                                completedTodayTaskIDs.insert(taskId)
-                                            } else {
-                                                completedTodayTaskIDs.remove(taskId)
-                                            }
-                                        },
-                                        onCelebration: { activeCelebration = $0 }
-                                    )
-                                    if !index.isMultiple(of: 2) { Spacer(minLength: 30) }
-                                }
+                            ForEach(todayTasks) { task in
+                                TaskCardView(
+                                    task: task,
+                                    allTasks: taskViewModel.tasks,
+                                    isNextNode: task.id == todayTasks.first(where: { !completedTodayTaskIDs.contains($0.id) })?.id,
+                                    onStateChange: { taskId, isComplete in
+                                        if isComplete {
+                                            completedTodayTaskIDs.insert(taskId)
+                                        } else {
+                                            completedTodayTaskIDs.remove(taskId)
+                                        }
+                                    },
+                                    onCelebration: { activeCelebration = $0 }
+                                )
+                                .padding(.leading, 30)
                                 .padding(.horizontal, 8)
-                                .overlay(alignment: index.isMultiple(of: 2) ? .leading : .trailing) {
+                                .overlay(alignment: .leading) {
                                     Image(systemName: "circle.hexagongrid.fill")
                                         .font(.system(size: 17))
                                         .foregroundColor(SoloLevellingTheme.progressAccent)

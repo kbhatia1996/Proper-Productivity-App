@@ -11,6 +11,14 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/tasks/$(taskId))
         && isMember(get(/databases/$(database)/documents/tasks/$(taskId)).data.nest_id);
     }
+    function validCoverLayout(data) {
+      return !("layout" in data) || (data.layout is map
+        && data.layout.keys().hasAll(["position_x", "position_y", "zoom"])
+        && data.layout.keys().hasOnly(["position_x", "position_y", "zoom"])
+        && data.layout.position_x is number && data.layout.position_x >= 0 && data.layout.position_x <= 1
+        && data.layout.position_y is number && data.layout.position_y >= 0 && data.layout.position_y <= 1
+        && data.layout.zoom is number && data.layout.zoom >= 1 && data.layout.zoom <= 4);
+    }
 
     // A profile is private to its owner
     match /pigeons/{uid} {
@@ -31,6 +39,23 @@ service cloud.firestore {
             && request.resource.data.pigeons.hasAll(resource.data.pigeons)
             && request.resource.data.pigeons.size() == resource.data.pigeons.size() + 1
             && request.auth.uid in request.resource.data.pigeons));
+
+      // Photos must not live on the nest itself: invite lookup permits non-member nest reads.
+      match /private/cover {
+        allow get: if isMember(nestId);
+        allow create, update: if isMember(nestId)
+          && request.resource.data.keys().hasAll(["image_base64", "content_type", "updated_by", "updated_at"])
+          && request.resource.data.keys().hasOnly(["image_base64", "content_type", "updated_by", "updated_at", "layout"])
+          && validCoverLayout(request.resource.data)
+          && request.resource.data.content_type == "image/jpeg"
+          && request.resource.data.image_base64 is string
+          && request.resource.data.image_base64.size() >= 8
+          && request.resource.data.image_base64.size() <= 245760
+          && request.resource.data.image_base64.matches('^/9j/[A-Za-z0-9+/]*={0,2}$')
+          && request.resource.data.updated_by == request.auth.uid
+          && request.resource.data.updated_at == request.time;
+        allow delete: if isMember(nestId);
+      }
     }
 
     match /tasks/{taskId} {

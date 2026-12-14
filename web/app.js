@@ -12,6 +12,7 @@ import {
 import {
   arrayUnion,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -27,6 +28,7 @@ import {
   where,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { streak, chestReward, transactionVersion } from "./motivation.mjs";
+import { coverImageSource, prepareCoverPhoto, coverLayout, coverImageStyle, coverFrame, panCover } from "./nest-cover.mjs";
 
 const root = document.querySelector("#app");
 const avatars = ["🐦", "🕊️", "🐤", "🦜", "🦉", "🦅", "🦆", "🦢", "🐧", "🐥", "🦩"];
@@ -67,6 +69,12 @@ const state = {
   modalError: "",
   goalDraft: {},
   shopHelp: false,
+  coverSource: "",
+  coverData: null,
+  coverDraft: null,
+  coverError: "",
+  coverLoading: false,
+  coverBusy: false,
   theme: readTheme(),
   remindersEnabled: readReminderPreference(),
 };
@@ -76,9 +84,11 @@ let profileUnsubscribe;
 let nestUnsubscribe;
 let tasksUnsubscribe;
 let claimsUnsubscribe;
+let coverUnsubscribe;
 let completionListeners = new Map();
 let toastTimer;
 let lastReminderDate = "";
+let coverDrag = null;
 const signOutIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>';
 
 function localDateKey(date) {
@@ -119,6 +129,7 @@ function clearListeners() {
   nestUnsubscribe?.();
   tasksUnsubscribe?.();
   claimsUnsubscribe?.();
+  clearCover();
   completionListeners.forEach((unsubscribe) => unsubscribe());
   profileUnsubscribe = nestUnsubscribe = tasksUnsubscribe = claimsUnsubscribe = null;
   completionListeners = new Map();
@@ -128,6 +139,135 @@ function clearListeners() {
   state.completionErrors = {};
   state.claims = null;
   state.pendingChest = null;
+}
+
+function clearCover() {
+  coverUnsubscribe?.();
+  coverUnsubscribe = null;
+  if (["remove-cover", "cover-editor"].includes(state.modal)) state.modal = null;
+  state.coverSource = "";
+  state.coverData = state.coverDraft = null;
+  coverDrag = null;
+  state.coverError = "";
+  state.coverLoading = false;
+  state.coverBusy = false;
+}
+
+function subscribeCover(nestId) {
+  coverUnsubscribe?.();
+  state.coverSource = "";
+  state.coverData = null;
+  state.coverError = "";
+  state.coverLoading = true;
+  const uid = state.user.uid;
+  coverUnsubscribe = onSnapshot(doc(db, "nests", nestId, "private", "cover"), (snapshot) => {
+    if (state.user?.uid !== uid || state.profile?.nest_id !== nestId) return;
+    state.coverLoading = false;
+    try {
+      const cover = snapshot.exists() ? snapshot.data() : null;
+      if (cover) coverLayout(cover);
+      state.coverSource = cover ? coverImageSource(cover) : "";
+      state.coverData = cover;
+      state.coverError = "";
+    } catch (error) {
+      state.coverSource = "";
+      state.coverData = null;
+      state.coverError = friendlyError(error);
+    }
+    render();
+  }, (error) => {
+    if (state.user?.uid !== uid || state.profile?.nest_id !== nestId) return;
+    state.coverLoading = false;
+    state.coverSource = "";
+    state.coverData = null;
+    state.coverError = `Could not load nest cover. ${friendlyError(error)}`;
+    render();
+  });
+}
+
+async function prepareCoverDraft(file) {
+  if (state.coverBusy || !state.nest || !state.user) return;
+  const nestId = state.nest.id;
+  const uid = state.user.uid;
+  state.coverBusy = true;
+  state.coverError = "";
+  render();
+  try {
+    const cover = await prepareCoverPhoto(file);
+    if (state.nest?.id !== nestId || state.user?.uid !== uid) return;
+    openCoverEditor(cover);
+  } catch (error) {
+    if (state.nest?.id === nestId && state.user?.uid === uid) state.coverError = friendlyError(error);
+  } finally {
+    if (state.nest?.id === nestId && state.user?.uid === uid) {
+      state.coverBusy = false;
+      render();
+      if (state.modal === "cover-editor") root.querySelector("#cover-editor-viewport")?.focus();
+    }
+  }
+}
+
+function openCoverEditor(cover) {
+  state.coverDraft = { cover, source: coverImageSource(cover), layout: coverLayout(cover) };
+  state.modal = "cover-editor";
+  state.modalError = "";
+  clearTimeout(toastTimer);
+  state.success = "";
+  render();
+  root.querySelector("#cover-editor-viewport")?.focus();
+}
+
+function updateCoverEditor() {
+  if (!state.coverDraft) return;
+  const layout = state.coverDraft.layout;
+  const viewport = root.querySelector("#cover-editor-viewport");
+  const image = viewport?.querySelector("img");
+  if (image?.naturalWidth && image.naturalHeight) {
+    const bounds = viewport.getBoundingClientRect();
+    const crop = viewport.querySelector(".cover-crop-frame").getBoundingClientRect();
+    const frame = coverFrame(layout, image.naturalWidth, image.naturalHeight, crop.width, crop.height);
+    image.style.cssText = `visibility:visible;width:${frame.width}px;height:${frame.height}px;left:${crop.left - bounds.left + frame.x}px;top:${crop.top - bounds.top + frame.y}px`;
+  }
+  const zoom = root.querySelector("#cover-zoom");
+  if (zoom) zoom.value = layout.zoom;
+  const label = root.querySelector("#cover-zoom-value");
+  if (label) label.textContent = `${layout.zoom.toFixed(2)}×`;
+}
+
+async function saveCover(cover) {
+  if (state.coverBusy || !state.nest || !state.user) return;
+  const nestId = state.nest.id;
+  const uid = state.user.uid;
+  state.coverBusy = true;
+  state.coverError = "";
+  state.modalError = "";
+  render();
+  try {
+    if (cover) {
+      coverImageSource(cover);
+      coverLayout(cover);
+    }
+    if (state.nest?.id !== nestId || state.user?.uid !== uid) throw new Error("Your nest changed. Please select the photo again.");
+    const ref = doc(db, "nests", nestId, "private", "cover");
+    if (cover) await setDoc(ref, { ...cover, updated_by: uid, updated_at: serverTimestamp() });
+    else await deleteDoc(ref);
+    if (state.nest?.id === nestId && state.user?.uid === uid) {
+      if (cover) {
+        state.modal = null;
+        state.coverDraft = null;
+      }
+      showMessage(cover ? "Your shared nest cover has been updated." : "Your shared nest cover has been removed.", "success");
+    }
+  } catch (error) {
+    if (state.nest?.id === nestId && state.user?.uid === uid) {
+      state[cover ? "modalError" : "coverError"] = `Could not ${cover ? "save" : "remove"} nest cover. ${friendlyError(error)}`;
+    }
+  } finally {
+    if (state.nest?.id === nestId && state.user?.uid === uid) {
+      state.coverBusy = false;
+      render();
+    }
+  }
 }
 
 function savePendingChest(pending) {
@@ -330,6 +470,14 @@ function renderHome() {
   const unlocked = new Set((state.profile.achievements || []).map((item) => item.type));
   return `
     <section class="welcome-row"><div><p class="eyebrow"><span class="eyebrow-dot"></span> YOUR DAILY QUEST</p><h1>Good things grow<br />with <span>consistency.</span></h1><p class="muted">Every check-in is a promise you keep to yourself.</p></div><div class="level-card"><div class="level-orb">✦</div><div><small>YOUR LEVEL</small><b>${escapeHtml(consistencyLabel(state.profile.total_tasks_completed || 0))}</b><span>${Number(state.profile.total_tasks_completed || 0)} total check-ins</span></div></div></section>
+    <section class="nest-cover-card" aria-label="Shared nest cover">
+      <div class="nest-cover-photo">${state.coverSource ? `<img src="${escapeHtml(state.coverSource)}" style="${coverImageStyle(coverLayout(state.coverData))}" alt="Shared nest cover photo" />` : `<span>${state.coverLoading ? "Loading cover…" : "Your shared space"}</span>`}</div>
+      <div class="nest-cover-details"><div><h2>${escapeHtml(state.nest.name)}</h2><p id="cover-hint">Only nest members can see this photo. Drag and zoom to frame it before saving; either member can change it.</p></div>
+      <details class="cover-menu"><summary class="icon-button" data-action="cover-options" aria-label="Cover photo options" title="Cover photo options" aria-disabled="${state.coverBusy || state.coverLoading}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
+      <div class="cover-menu-panel" role="group" aria-label="Cover photo actions"><button data-action="choose-cover" ${state.coverBusy || state.coverLoading ? "disabled" : ""}>${state.coverSource ? "Change cover photo" : "Add cover photo"}</button>${state.coverSource ? `<button data-action="edit-cover" ${state.coverBusy || state.coverLoading ? "disabled" : ""}>Adjust cover</button>` : ""}${state.coverSource || state.coverError ? `<button class="danger" data-action="remove-cover" ${state.coverBusy || state.coverLoading ? "disabled" : ""}>Remove cover photo</button>` : ""}</div></details></div>
+      <input id="nest-cover-input" type="file" accept="image/*" aria-label="Choose nest cover photo" aria-describedby="cover-hint" hidden />
+      ${state.coverError ? `<div class="alert error" role="alert">${escapeHtml(state.coverError)}</div><button class="text-button" data-action="retry-cover">Retry loading cover</button>` : ""}
+    </section>
     <section class="summary-grid">
       <article class="summary-card progress-summary"><div class="summary-top"><span class="summary-icon">◉</span><span class="summary-caption">TODAY'S PROGRESS</span><span class="summary-date">${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date())}</span></div><div class="summary-value">${doneCount}<span> / ${scheduled.length}</span></div><p>${scheduled.length ? `${progress}% of today complete` : "Add a goal to get started"}</p><div class="summary-progress"><span style="width:${progress}%"></span></div></article>
       <article class="summary-card partner-summary ${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "nest-banner" : ""}"><div class="summary-top"><span class="summary-icon">♡</span><span class="summary-caption">YOUR NEST</span><span class="nest-status">${members.length === 2 ? "TOGETHER" : "WAITING"}</span></div><div class="nest-name">${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "✦ " : ""}${escapeHtml(state.nest.name)}</div><p>${members.length === 2 ? "Your partner is in your corner." : "Invite your person to join you."}</p><div class="invite-row"><span>INVITE CODE <b>${escapeHtml(code)}</b></span><button data-action="copy-code" title="Copy invite code">⧉</button></div></article>
@@ -362,9 +510,23 @@ function renderShop() {
 
 function renderModal() {
   if (!state.modal) return "";
+  if (state.modal === "cover-editor" && state.coverDraft) {
+    const draft = state.coverDraft;
+    return `<div class="modal-backdrop cover-editor-backdrop"><section class="modal-card cover-editor" role="dialog" aria-modal="true" aria-labelledby="cover-editor-title">
+      <h2 id="cover-editor-title">Frame your nest cover</h2><p class="muted" id="cover-editor-help">Drag anywhere on the photo, including the dimmed area, or use the arrow keys. Zoom to frame it. Only the bright rectangle appears on your cover.</p>
+      <div id="cover-editor-viewport" class="cover-editor-stage" tabindex="0" role="group" aria-label="Cover photo position" aria-describedby="cover-editor-help"><img draggable="false" alt="Cover crop preview" src="${escapeHtml(draft.source)}" /><div class="cover-crop-frame" aria-hidden="true"></div></div>
+      <label class="cover-zoom-label" for="cover-zoom">Zoom <output id="cover-zoom-value" for="cover-zoom">${draft.layout.zoom.toFixed(2)}×</output></label>
+      <input id="cover-zoom" type="range" min="1" max="4" step="0.05" value="${draft.layout.zoom}" ${state.coverBusy ? "disabled" : ""} />
+      ${state.modalError ? `<div class="alert error" role="alert">${escapeHtml(state.modalError)}</div>` : ""}
+      <div class="cover-editor-actions"><button class="button ghost" data-action="reset-cover-layout" ${state.coverBusy ? "disabled" : ""}>Reset layout</button><button class="button ghost" data-action="close-modal" ${state.coverBusy ? "disabled" : ""}>Cancel</button><button class="button primary" data-action="save-cover-layout" ${state.coverBusy ? "disabled" : ""}>${state.coverBusy ? "Saving…" : "Save cover"}</button></div>
+    </section></div>`;
+  }
   if (state.modal === "celebration") {
     const moment = state.celebration;
     return `<div class="celebration-screen" role="dialog" aria-modal="true" aria-labelledby="celebration-title"><div class="celebration-confetti" aria-hidden="true">✦ · ✧ · ✦ · ✧ · ✦</div><button class="celebration-skip" data-action="close-modal">Skip</button><div class="celebration-sigil">✦</div><p class="eyebrow">SYSTEM // MILESTONE</p><h2 id="celebration-title">${escapeHtml(moment.title)}</h2><p>${escapeHtml(moment.message)}</p>${moment.reward && moment.opened ? `<p class="chest-reward">CHEST OPENED · ${escapeHtml(moment.reward)}</p>` : ""}<button class="button primary" data-action="${moment.reward && !moment.opened ? "open-chest" : "close-modal"}">${moment.reward && !moment.opened ? "Open chest" : "Continue"}</button></div>`;
+  }
+  if (state.modal === "remove-cover") {
+    return `<div class="modal-backdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="remove-cover-title"><h2 id="remove-cover-title">Remove shared cover?</h2><p class="muted">This removes the photo for both nest members.</p><button class="button ghost" data-action="close-modal">Cancel</button> <button class="button primary" data-action="confirm-remove-cover">Remove for both members</button></section></div>`;
   }
   if (state.modal === "goal") {
     const draft = state.goalDraft;
@@ -544,6 +706,7 @@ function subscribeProfile(user) {
     }
     state.profile = snapshot.data();
     if (!state.profile.nest_id) {
+      clearCover();
       nestUnsubscribe?.();
       tasksUnsubscribe?.();
       nestUnsubscribe = tasksUnsubscribe = null;
@@ -557,8 +720,10 @@ function subscribeProfile(user) {
 }
 
 function subscribeNest(nestId) {
+  clearCover();
   nestUnsubscribe?.();
   tasksUnsubscribe?.();
+  tasksUnsubscribe = null;
   completionListeners.forEach((unsubscribe) => unsubscribe());
   completionListeners = new Map();
   state.tasks = [];
@@ -572,6 +737,7 @@ function subscribeNest(nestId) {
       return;
     }
     state.nest = { id: snapshot.id, ...snapshot.data() };
+    if (!coverUnsubscribe) subscribeCover(nestId);
     if (!tasksUnsubscribe) subscribeTasks(nestId);
     render();
   }, (error) => showMessage(friendlyError(error)));
@@ -1027,6 +1193,7 @@ async function handleSignOut() {
 }
 
 function render() {
+  coverDrag = null;
   document.documentElement.dataset.theme = state.theme;
   if (!state.user) {
     root.innerHTML = renderAuth();
@@ -1041,7 +1208,14 @@ function render() {
     return;
   }
   root.innerHTML = renderApp();
+  updateCoverEditor();
 }
+
+window.addEventListener("resize", updateCoverEditor);
+
+root.addEventListener("load", (event) => {
+  if (event.target.matches?.("#cover-editor-viewport img")) updateCoverEditor();
+}, true);
 
 root.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1053,6 +1227,10 @@ root.addEventListener("submit", async (event) => {
 });
 
 root.addEventListener("input", (event) => {
+  if (event.target.id === "cover-zoom" && state.coverDraft && !state.coverBusy) {
+    state.coverDraft.layout.zoom = Number(event.target.value);
+    updateCoverEditor();
+  }
   if (event.target.name === "inviteCode") event.target.value = event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (event.target.form?.id === "goal-form") {
     state.goalDraft[event.target.name] = event.target.value;
@@ -1060,8 +1238,78 @@ root.addEventListener("input", (event) => {
   }
 });
 
+root.addEventListener("change", async (event) => {
+  if (event.target.id === "nest-cover-input" && event.target.files?.[0]) {
+    await prepareCoverDraft(event.target.files[0]);
+  }
+});
+
+root.addEventListener("pointerdown", (event) => {
+  const viewport = event.target.closest("#cover-editor-viewport");
+  if (!viewport || !state.coverDraft || state.coverBusy || !event.isPrimary || event.button !== 0) return;
+  const image = viewport.querySelector("img");
+  if (!image.naturalWidth || !image.naturalHeight) return;
+  event.preventDefault();
+  viewport.focus();
+  const crop = viewport.querySelector(".cover-crop-frame").getBoundingClientRect();
+  coverDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+    layout: { ...state.coverDraft.layout }, width: crop.width, height: crop.height,
+    imageWidth: image.naturalWidth, imageHeight: image.naturalHeight };
+  viewport.setPointerCapture(event.pointerId);
+});
+
+root.addEventListener("pointermove", (event) => {
+  if (!coverDrag || coverDrag.pointerId !== event.pointerId || !state.coverDraft || state.coverBusy) return;
+  const drag = coverDrag;
+  state.coverDraft.layout = panCover(drag.layout, event.clientX - drag.startX, event.clientY - drag.startY,
+    drag.imageWidth, drag.imageHeight, drag.width, drag.height);
+  updateCoverEditor();
+});
+
+for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  root.addEventListener(name, () => { coverDrag = null; });
+}
+
+root.addEventListener("error", (event) => {
+  if (event.target.matches?.("#cover-editor-viewport img")) {
+    state.modalError = "This photo could not be displayed. Cancel and choose another photo.";
+    const alert = root.querySelector(".cover-editor .alert") || document.createElement("div");
+    alert.className = "alert error";
+    alert.setAttribute("role", "alert");
+    alert.textContent = state.modalError;
+    if (!alert.isConnected) {
+      root.querySelector(".cover-editor-actions")?.before(alert);
+    }
+  } else if (event.target.matches?.(".nest-cover-photo img")) {
+    state.coverSource = "";
+    state.coverError = "The nest cover could not be displayed. Replace it with another photo.";
+    render();
+  }
+}, true);
+
 root.addEventListener("keydown", (event) => {
+  const menu = root.querySelector(".cover-menu[open]");
+  if (event.key === "Escape" && menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+    event.preventDefault();
+    return;
+  }
+  if (event.target.id === "cover-editor-viewport" && state.coverDraft && !state.coverBusy) {
+    const shifts = { ArrowLeft: ["position_x", 0.02], ArrowRight: ["position_x", -0.02],
+      ArrowUp: ["position_y", 0.02], ArrowDown: ["position_y", -0.02] };
+    const shift = shifts[event.key];
+    if (shift) {
+      event.preventDefault();
+      state.coverDraft.layout[shift[0]] = Math.min(1, Math.max(0, state.coverDraft.layout[shift[0]] + shift[1]));
+      updateCoverEditor();
+      return;
+    }
+  }
   if (event.key === "Escape" && state.modal) {
+    if (state.modal === "cover-editor" && state.coverBusy) return;
+    state.coverDraft = null;
+    coverDrag = null;
     state.modal = null;
     state.modalError = "";
     state.goalDraft = {};
@@ -1072,11 +1320,35 @@ root.addEventListener("keydown", (event) => {
 root.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-action]");
   if (!button) {
-    if (event.target.classList.contains("modal-backdrop")) state.modal = null, render();
+    if (event.target.classList.contains("modal-backdrop") && state.modal !== "cover-editor") state.modal = null, render();
     return;
   }
   const action = button.dataset.action;
-  if (action === "auth-mode") {
+  if (action === "cover-options") {
+    if (state.coverBusy || state.coverLoading) event.preventDefault();
+  } else if (action === "choose-cover") {
+    root.querySelector(".cover-menu")?.removeAttribute("open");
+    root.querySelector("#nest-cover-input")?.click();
+  } else if (action === "edit-cover") {
+    if (state.coverData && !state.coverBusy) openCoverEditor(state.coverData);
+  } else if (action === "reset-cover-layout") {
+    if (!state.coverDraft || state.coverBusy) return;
+    state.coverDraft.layout = coverLayout({});
+    updateCoverEditor();
+  } else if (action === "save-cover-layout") {
+    if (!state.coverDraft || state.coverBusy) return;
+    await saveCover({ ...state.coverDraft.cover, layout: { ...state.coverDraft.layout } });
+  } else if (action === "remove-cover") {
+    state.modal = "remove-cover";
+    render();
+    root.querySelector('[data-action="close-modal"]')?.focus();
+  } else if (action === "confirm-remove-cover") {
+    state.modal = null;
+    await saveCover(null);
+  } else if (action === "retry-cover") {
+    subscribeCover(state.nest.id);
+    render();
+  } else if (action === "auth-mode") {
     state.authMode = button.dataset.mode;
     state.error = "";
     render();
@@ -1107,6 +1379,9 @@ root.addEventListener("click", async (event) => {
     render();
     root.querySelector('input[name="name"]')?.focus();
   } else if (action === "close-modal") {
+    if (state.modal === "cover-editor" && state.coverBusy) return;
+    state.coverDraft = null;
+    coverDrag = null;
     state.modal = null;
     state.modalError = "";
     state.goalDraft = {};
@@ -1209,6 +1484,11 @@ root.addEventListener("click", async (event) => {
     state.error = "";
     render();
   }
+});
+
+document.addEventListener("pointerdown", (event) => {
+  const menu = root.querySelector(".cover-menu[open]");
+  if (menu && !menu.contains(event.target)) menu.open = false;
 });
 
 async function start() {

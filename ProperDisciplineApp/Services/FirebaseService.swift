@@ -14,7 +14,18 @@ class FirebaseService: NSObject, ObservableObject {
     static let maxNestMembers = 2
     
     @Published var currentPigeon: Pigeon?
-    @Published var currentNest: Nest?
+    @Published var currentNest: Nest? {
+        didSet {
+            if oldValue?.id != currentNest?.id {
+                observeNestCover(nestId: currentNest?.id)
+            }
+        }
+    }
+    @Published var nestCoverImage: UIImage?
+    @Published var nestCoverData: Data?
+    @Published var nestCoverLayout = NestCover.Layout()
+    @Published var nestCoverError: String?
+    @Published var isNestCoverLoading = false
     @Published var isAuthenticated = false
     @Published var errorMessage: String?
     
@@ -22,6 +33,7 @@ class FirebaseService: NSObject, ObservableObject {
     private var db: Firestore { Firestore.firestore() }
     private var authHandle: NSObjectProtocol?
     private var pigeonListener: ListenerRegistration?
+    private var nestCoverListener: ListenerRegistration?
     
     override init() {
         super.init()
@@ -36,6 +48,7 @@ class FirebaseService: NSObject, ObservableObject {
             // Always drop the previous user's listener first so it can't write stale state
             self.pigeonListener?.remove()
             self.pigeonListener = nil
+            self.currentNest = nil
             
             if let user = user {
                 self.isAuthenticated = true
@@ -289,6 +302,79 @@ class FirebaseService: NSObject, ObservableObject {
             self.currentNest = try doc.data(as: Nest.self)
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func observeNestCover(nestId: String?) {
+        nestCoverListener?.remove()
+        nestCoverListener = nil
+        nestCoverImage = nil
+        nestCoverData = nil
+        nestCoverLayout = NestCover.Layout()
+        nestCoverError = nil
+        isNestCoverLoading = nestId != nil
+        guard let nestId = nestId, let uid = Auth.auth().currentUser?.uid else {
+            isNestCoverLoading = false
+            return
+        }
+        nestCoverListener = db.collection("nests").document(nestId)
+            .collection("private").document("cover").addSnapshotListener { [weak self] snapshot, error in
+                DispatchQueue.main.async {
+                    guard let self = self, self.currentNest?.id == nestId,
+                          Auth.auth().currentUser?.uid == uid else { return }
+                    self.isNestCoverLoading = false
+                    if let error = error {
+                        self.nestCoverImage = nil
+                        self.nestCoverData = nil
+                        self.nestCoverError = "Could not load nest cover. \(error.localizedDescription)"
+                        return
+                    }
+                    do {
+                        guard let snapshot = snapshot else { throw NestCover.PhotoError.invalidImage }
+                        guard snapshot.exists else {
+                            self.nestCoverImage = nil
+                            self.nestCoverData = nil
+                            self.nestCoverLayout = NestCover.Layout()
+                            self.nestCoverError = nil
+                            return
+                        }
+                        let photo = try snapshot.data(as: NestCover.Photo.self)
+                        let data = try NestCover.jpegData(from: photo.imageBase64)
+                        guard photo.contentType == "image/jpeg", let image = UIImage(data: data) else {
+                            throw NestCover.PhotoError.invalidImage
+                        }
+                        self.nestCoverImage = image
+                        self.nestCoverData = data
+                        self.nestCoverLayout = photo.layout
+                        self.nestCoverError = nil
+                    } catch {
+                        self.nestCoverImage = nil
+                        self.nestCoverData = nil
+                        self.nestCoverError = "Could not load nest cover. \(error.localizedDescription)"
+                    }
+                }
+            }
+    }
+
+    func saveNestCover(jpegData: Data?, nestId: String, layout: NestCover.Layout = NestCover.Layout()) async throws {
+        guard let uid = Auth.auth().currentUser?.uid,
+              currentNest?.id == nestId, currentNest?.pigeons.contains(uid) == true else {
+            throw NestCover.PhotoError.noMembership
+        }
+        let ref = db.collection("nests").document(nestId).collection("private").document("cover")
+        if let jpegData = jpegData {
+            guard layout.isValid else { throw NestCover.PhotoError.invalidLayout }
+            let encoded = jpegData.base64EncodedString()
+            _ = try NestCover.jpegData(from: encoded)
+            try await ref.setData([
+                "image_base64": encoded,
+                "content_type": "image/jpeg",
+                "layout": ["position_x": layout.positionX, "position_y": layout.positionY, "zoom": layout.zoom],
+                "updated_by": uid,
+                "updated_at": FieldValue.serverTimestamp()
+            ])
+        } else {
+            try await ref.delete()
         }
     }
     
