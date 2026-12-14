@@ -152,7 +152,7 @@ For internal testing distribution:
 
 ## Website deployment (Render)
 
-The responsive website in [`web/`](./web/) uses Firebase Authentication and the same Firestore collections as the iOS app. It supports account sign-in/sign-up, creating or joining a nest, personal and shared daily/weekly goals, check-ins, and monthly activity history. A Firebase Web app is required in addition to the registered iOS app; both can use the same Firebase project.
+The responsive website in [`web/`](./web/) uses Firebase Authentication and the same Firestore collections as the iOS app. It supports account sign-in/sign-up, creating or joining a nest, personal and shared daily/weekly goals, check-ins, monthly activity history, a daily pathway, coins, checkpoint chests, deservings, shields, a reward shop and achievements. A Firebase Web app is required in addition to the registered iOS app; both can use the same Firebase project.
 
 1. In Firebase Console, open the same project used by iOS. Under **Project settings → General → Your apps**, select **Add app → Web** and register a web app.
 2. In **Authentication → Sign-in method**, enable **Email/Password** and **Google**. In **Firestore Database → Rules**, publish the current rules from [`firestore.rules`](./firestore.rules). If check-ins show `permission-denied`, confirm these rules are published to the same Firebase project configured for the Web app.
@@ -163,6 +163,16 @@ The responsive website in [`web/`](./web/) uses Firebase Authentication and the 
 The Firebase Spark (no-cost) plan is generally enough to get started; Firebase applies usage quotas and may require billing if the project outgrows them. Render's free static sites can host the frontend, subject to Render's current plan limits. No Firebase Admin credentials or paid app server are required.
 
 For local development, set the same six `FIREBASE_*` variables in the shell and run `node scripts/write-firebase-config.mjs`, then serve the `web/` directory from a local HTTP server. Do not open `index.html` as a `file://` URL: browser modules and Firebase Auth require an HTTP origin.
+
+### Updating an existing Firestore project
+
+Before deploying the new website or iOS build, open **Firebase Console → Firestore Database → Rules** in the project used by the app, replace the rules with the complete contents of [`firestore.rules`](./firestore.rules), review them, and click **Publish**. Publishing rules does not delete existing documents. The new rules allow the `coin_transactions` collection and check for existing reward claims; without them the new check-in and claim transactions can fail with permission errors. Rules are deployed separately from Render.
+
+No manual schema migration or new collection creation is needed. The app creates ledger records as new actions occur; existing profiles and nests without balances start at zero, and past check-ins are not retroactively rewarded. Use the updated website or iOS build for future check-ins: older clients do not create coin transactions. Check usage in Firebase Console because the additional transaction and listener reads count toward the Spark plan's quotas.
+
+Browser reminders are a separate, browser-local opt-in and require notification permission. They are checked around 7 p.m. only while the site is open; they cannot notify when it is closed. The iOS reminder setting is separate.
+
+Run the browser logic checks with `node --test Tests/web-motivation.test.mjs`; set `TZ` to test other local time zones. Test Firestore rules and transactions with an emulator or separate test project before relying on them with real data.
 
 ## Future Enhancements
 

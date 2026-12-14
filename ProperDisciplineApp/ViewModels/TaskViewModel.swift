@@ -67,7 +67,10 @@ class TaskViewModel: ObservableObject {
     }
     
     func markTaskComplete(taskId: String, pigeonId: String, date: String) async {
-        await firebaseService.markTaskComplete(taskId: taskId, pigeonId: pigeonId, date: date, isComplete: true)
+        let saved = await firebaseService.markTaskComplete(taskId: taskId, pigeonId: pigeonId, date: date, isComplete: true)
+        if !saved || firebaseService.errorMessage != nil {
+            errorMessage = firebaseService.errorMessage ?? "Failed to save task check-in"
+        }
     }
     
     private func resetForm() {

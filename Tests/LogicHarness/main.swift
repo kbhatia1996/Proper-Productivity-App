@@ -140,6 +140,7 @@ func runAll() async {
         
         let (gap, _) = await makeVM(now: today, tasks: [task("w", .shared, created: created)]) { $0.failCompletionFetchFor = ["partner"] }
         check(gap.hasDataGaps && gap.errorMessage != nil, "failed partner fetch flags a data gap")
+        check(gap.taskSummaries.first?.streakDataGap == true, "failed history is not reported as a broken streak")
         
         let svc = FirebaseService.shared
         svc.currentNest = nil
@@ -214,6 +215,82 @@ func runAll() async {
         }
         check(vm.taskSummaries[0].maxStreakInPeriod == 5, "best streak 5 (got \(vm.taskSummaries[0].maxStreakInPeriod))")
         check(vm.taskSummaries[0].completionDays == 8, "8 completed days")
+        let (current, _) = await makeVM(now: date(2026, 10, 9), tasks: [task("r", .personal, created: created)]) { s in
+            for d in [7, 8, 9] { done("r", "me", 2026, 10, d, s) }
+        }
+        check(current.taskSummaries[0].streakDays == 3, "current summary streak comes from check-in history")
+    }
+
+    section("Motivation coin, streak, and chest rules")
+    do {
+        let personalAward = MotivationSystem.coinAward(
+            taskType: .personal, newlyCompleted: true, completedMembers: 1, participantCount: 2
+        )
+        check(personalAward == CoinAward(pigeonCoins: 10, nestCoins: 0, togetherBonusCoins: 0), "personal check-in coin award")
+        let onePartner = MotivationSystem.coinAward(
+            taskType: .shared, newlyCompleted: true, completedMembers: 1, participantCount: 2
+        )
+        check(onePartner == CoinAward(pigeonCoins: 10, nestCoins: 5, togetherBonusCoins: 0), "one shared check-in receives partial nest coins")
+        let bothPartners = MotivationSystem.coinAward(
+            taskType: .shared, newlyCompleted: true, completedMembers: 2, participantCount: 2
+        )
+        check(bothPartners.togetherBonusCoins == 5 && near(
+            MotivationSystem.sharedCredit(completedMembers: 1, participantCount: 2), 0.5
+        ), "both shared members unlock bonus while calendar credit stays 50/50")
+        check(MotivationSystem.coinAward(
+            taskType: .shared, newlyCompleted: true, completedMembers: 1, participantCount: 1
+        ).togetherBonusCoins == 0, "single-member nest does not receive a couple bonus")
+        check(MotivationSystem.coinAward(
+            taskType: .shared, newlyCompleted: false, completedMembers: 2, participantCount: 2
+        ).pigeonCoins == 0, "repeated state does not earn coins")
+
+        let dailyTask = task("dst", .personal, created: date(2026, 3, 7))
+        let springDates = Set((7...10).map { key(2026, 3, $0) })
+        let springStreak = MotivationSystem.streak(
+            for: dailyTask, completionDates: springDates, through: date(2026, 3, 10), calendar: cal
+        )
+        check(springStreak == StreakStatus(days: 4, isAtRisk: false), "daily streak crosses spring DST by calendar day")
+        let atRisk = MotivationSystem.streak(
+            for: dailyTask,
+            completionDates: Set((7...9).map { key(2026, 3, $0) }),
+            through: date(2026, 3, 10),
+            calendar: cal
+        )
+        check(atRisk == StreakStatus(days: 3, isAtRisk: true), "unfinished scheduled day is at risk without breaking today's streak")
+        let shielded = MotivationSystem.streak(
+            for: dailyTask,
+            completionDates: Set((7...9).map { key(2026, 3, $0) }),
+            shieldedDates: ["dst_\(key(2026, 3, 10))"],
+            through: date(2026, 3, 10),
+            calendar: cal
+        )
+        check(shielded == StreakStatus(days: 4, isAtRisk: false), "shield preserves one scheduled streak day")
+        let broken = MotivationSystem.streak(
+            for: dailyTask,
+            completionDates: [key(2026, 3, 7), key(2026, 3, 9)],
+            through: date(2026, 3, 10),
+            calendar: cal
+        )
+        check(broken.days == 0 && !broken.isAtRisk, "missed prior scheduled day breaks streak")
+
+        let weeklyTask = task("weekly-streak", .personal, created: date(2026, 3, 5), freq: .weekly)
+        let weeklyDates = Set([5, 12, 19, 26].map { key(2026, 3, $0) })
+        let weeklyStreak = MotivationSystem.streak(
+            for: weeklyTask, completionDates: weeklyDates, through: date(2026, 3, 26), calendar: cal
+        )
+        check(weeklyStreak.days == 4, "weekly streak counts scheduled weekdays, not calendar days")
+        let fallTask = task("fall-dst", .personal, created: date(2026, 10, 31))
+        let fallStreak = MotivationSystem.streak(
+            for: fallTask,
+            completionDates: Set((1...3).map { key(2026, 11, $0) } + [key(2026, 10, 31)]),
+            through: date(2026, 11, 3),
+            calendar: cal
+        )
+        check(fallStreak.days == 4, "daily streak crosses fall DST by calendar day")
+
+        let chest = MotivationSystem.chestReward(for: "read_me_2026-03-10")
+        check(chest == MotivationSystem.chestReward(for: "read_me_2026-03-10"), "chest outcome is stable for a check-in ID")
+        check(MotivationSystem.chestReward(for: "read_me_2026-03-10").title.count > 0, "chest produces a reward")
     }
 
     section("Time zones & DST (current TZ: \(TimeZone.current.identifier))")
@@ -230,7 +307,7 @@ func runAll() async {
         let legacy = #"{"id":"u1","email":"a@b.co","name":"A","avatar":"pigeon_1","rank":"C","xp":420,"created_at":0,"last_active_at":0}"#.data(using: .utf8)!
         let dec = JSONDecoder()
         let p = try? dec.decode(Pigeon.self, from: legacy)
-        check(p != nil && p?.totalTasksCompleted == 0, "legacy pigeon (rank/xp, no total) decodes")
+        check(p != nil && p?.totalTasksCompleted == 0 && p?.coinBalance == 0, "legacy pigeon (rank/xp, no total) decodes with motivation defaults")
         check(p?.avatarEmoji == "🐦", "legacy pigeon avatar maps to emoji")
         check(Pigeon(id: "x", email: "", name: "", avatar: "🦉", createdAt: Date(), lastActiveAt: Date()).avatarEmoji == "🦉", "new emoji avatar is preserved")
         let noId = #"{"task_id":"t","pigeon_id":"p","date":"2026-10-01","is_complete":true,"created_at":0,"updated_at":0}"#.data(using: .utf8)!

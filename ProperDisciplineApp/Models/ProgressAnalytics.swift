@@ -151,6 +151,7 @@ struct TaskPeriodSummary: Identifiable {
     var isFirstPeriod: Bool = false
     var hasNoHistory: Bool = false
     var isIncomplete: Bool = false  // Period still in progress
+    var streakDataGap: Bool = false
 }
 
 /// A deserving (reward) a pigeon claimed on a given day. Stored so history survives each cycle reset.

@@ -53,8 +53,24 @@ service cloud.firestore {
     }
 
     match /claimed_deservings/{id} {
-      allow read: if signedIn() && resource.data.pigeon_id == request.auth.uid;
+      allow get: if signedIn() && (resource == null || resource.data.pigeon_id == request.auth.uid);
+      allow list: if signedIn() && resource.data.pigeon_id == request.auth.uid;
       allow create: if signedIn() && request.resource.data.pigeon_id == request.auth.uid;
+    }
+
+    // Auditable coin events are visible only to their pigeon or members of their nest.
+    match /coin_transactions/{id} {
+      allow get: if signedIn() && (
+        resource == null
+        || (resource.data.scope == "pigeon" && resource.data.pigeon_id == request.auth.uid)
+        || (resource.data.scope == "nest" && isMember(resource.data.nest_id)));
+      allow list: if signedIn() && (
+        (resource.data.scope == "pigeon" && resource.data.pigeon_id == request.auth.uid)
+        || (resource.data.scope == "nest" && isMember(resource.data.nest_id)));
+      allow create: if signedIn()
+        && ((request.resource.data.scope == "pigeon" && request.resource.data.pigeon_id == request.auth.uid)
+            || (request.resource.data.scope == "nest" && isMember(request.resource.data.nest_id)));
+      allow update, delete: if false;
     }
   }
 }

@@ -26,6 +26,7 @@ import {
   updateDoc,
   where,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { streak, chestReward, transactionVersion } from "./motivation.mjs";
 
 const root = document.querySelector("#app");
 const avatars = ["🐦", "🕊️", "🐤", "🦜", "🦉", "🦅", "🦆", "🦢", "🐧", "🐥", "🦩"];
@@ -38,12 +39,22 @@ function readTheme() {
   }
 }
 
+function readReminderPreference() {
+  try {
+    return localStorage.getItem("ppp-reward-reminders") === "enabled";
+  } catch {
+    return false;
+  }
+}
+
 const state = {
   user: null,
   profile: null,
   nest: null,
   tasks: [],
   completions: {},
+  claims: null,
+  completionErrors: {},
   screen: "home",
   filter: "both",
   calendarDate: new Date(),
@@ -56,14 +67,17 @@ const state = {
   modalError: "",
   goalDraft: {},
   theme: readTheme(),
+  remindersEnabled: readReminderPreference(),
 };
 let auth;
 let db;
 let profileUnsubscribe;
 let nestUnsubscribe;
 let tasksUnsubscribe;
+let claimsUnsubscribe;
 let completionListeners = new Map();
 let toastTimer;
+let lastReminderDate = "";
 const signOutIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>';
 
 function localDateKey(date) {
@@ -103,12 +117,27 @@ function clearListeners() {
   profileUnsubscribe?.();
   nestUnsubscribe?.();
   tasksUnsubscribe?.();
+  claimsUnsubscribe?.();
   completionListeners.forEach((unsubscribe) => unsubscribe());
-  profileUnsubscribe = nestUnsubscribe = tasksUnsubscribe = null;
+  profileUnsubscribe = nestUnsubscribe = tasksUnsubscribe = claimsUnsubscribe = null;
   completionListeners = new Map();
   state.profile = state.nest = null;
   state.tasks = [];
   state.completions = {};
+  state.completionErrors = {};
+  state.claims = null;
+  state.pendingChest = null;
+}
+
+function savePendingChest(pending) {
+  const key = `ppp-pending-chest-${state.user.uid}`;
+  if (pending) localStorage.setItem(key, JSON.stringify(pending));
+  else localStorage.removeItem(key);
+  state.pendingChest = pending;
+}
+
+function avatarEmoji(avatar) {
+  return ({ pigeon_1: "🐦", pigeon_2: "🕊️", pigeon_3: "🐤", pigeon_4: "🦜" })[avatar] || avatar || "🐦";
 }
 
 const googleIcon = `<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.9-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>`;
@@ -193,17 +222,18 @@ function renderApp() {
         </nav>
         <div class="sidebar-spacer"></div>
         <div class="nest-mini"><span class="nest-mini-icon">✦</span><div><b>${escapeHtml(state.nest.name)}</b><small>${state.nest.pigeons?.length || 1} / 2 members</small></div></div>
-        <div class="sidebar-profile"><div class="user-avatar">${escapeHtml(state.profile.avatar || "🐦")}</div><div class="user-meta"><b>${name}</b><small>${escapeHtml(consistencyLabel(state.profile.total_tasks_completed || 0))}</small></div><button class="signout-control" data-action="signout">${signOutIcon}<span>Sign out</span></button></div>
+        <div class="sidebar-profile"><div class="user-avatar">${escapeHtml(avatarEmoji(state.profile.avatar))}</div><div class="user-meta"><b>${name}</b><small>${escapeHtml(consistencyLabel(state.profile.total_tasks_completed || 0))}</small></div><button class="signout-control" data-action="signout">${signOutIcon}<span>Sign out</span></button></div>
       </aside>
       <div class="app-main">
         <header class="topbar">
           <div class="breadcrumb"><span>Workspace</span><b>/</b><strong>${state.screen === "activity" ? "Activity" : "Today"}</strong></div>
-          <div class="topbar-actions"><span class="date-pill"><span class="live-dot"></span>${new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</span><button class="theme-button" data-action="theme" aria-label="Toggle color theme">${state.theme === "dark" ? "☼" : "☾"}</button><div class="user-avatar top-avatar">${escapeHtml(state.profile.avatar || "🐦")}</div><button class="signout-mobile" data-action="signout" aria-label="Sign out" title="Sign out">${signOutIcon}</button></div>
+          <div class="topbar-actions"><span class="date-pill"><span class="live-dot"></span>${new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</span><button class="theme-button" data-action="theme" aria-label="Toggle color theme">${state.theme === "dark" ? "☼" : "☾"}</button><div class="user-avatar top-avatar">${escapeHtml(avatarEmoji(state.profile.avatar))}</div><button class="signout-mobile" data-action="signout" aria-label="Sign out" title="Sign out">${signOutIcon}</button></div>
         </header>
         <main class="page-content">
           ${state.error ? `<div class="alert error" role="alert">${escapeHtml(state.error)}<button data-action="dismiss-error" aria-label="Dismiss">×</button></div>` : ""}
           ${state.success ? `<div class="alert success" role="status">${escapeHtml(state.success)}</div>` : ""}
           ${page}
+          ${renderModal()}
         </main>
       </div>
     </div>`;
@@ -243,45 +273,38 @@ function progressFor(task, date = new Date()) {
 }
 
 function taskStreak(task) {
-  const createdKey = localDateKey(asDate(task.created_at));
-  let day = new Date();
-  if (!ownCompletion(task, day)) {
-    day.setDate(day.getDate() - 1);
-    while (localDateKey(day) >= createdKey && !isScheduled(task, day)) day.setDate(day.getDate() - 1);
-  }
-  let streak = 0;
-  for (let count = 0; count < 370 && localDateKey(day) >= createdKey; count += 1) {
-    if (!isScheduled(task, day)) {
-      day.setDate(day.getDate() - 1);
-      continue;
-    }
-    if (!ownCompletion(task, day)) break;
-    streak += 1;
-    day.setDate(day.getDate() - 1);
-  }
-  return streak;
+  const dates = Object.values(state.completions[task.id] || {})
+    .filter((item) => item.pigeon_id === state.user.uid && item.is_complete)
+    .map((item) => item.date);
+  return streak(task, dates, state.profile.shielded_dates || []);
 }
 
-function taskCard(task) {
+function taskCard(task, next) {
   const done = ownCompletion(task);
   const shared = task.task_type === "shared";
   const progress = progressFor(task);
-  const checkpoint = (task.checkpoints || []).slice().sort((a, b) => a.order - b.order).find((item) => taskStreak(task) < item.day_threshold);
+  const loaded = Boolean(state.completions[task.id]) && !state.completionErrors[task.id];
+  const count = Object.values(state.completions[task.id] || {}).filter((item) => item.pigeon_id === state.user.uid && item.is_complete).length;
+  const status = loaded ? taskStreak(task) : null;
+  const checkpoints = (task.checkpoints || []).slice().sort((a, b) => a.order - b.order);
+  const checkpoint = checkpoints.find((item) => count < item.day_threshold);
+  const claimable = state.claims && checkpoints.find((item) => count >= item.day_threshold && !state.claims.some((claim) => claim.task_id === task.id && claim.deserving?.id === item.deserving?.id));
   const checkpointTitle = checkpoint?.deserving?.title || "All milestones reached";
-  const count = taskStreak(task);
   const target = checkpoint?.day_threshold || count;
   const percentage = target ? Math.min(100, Math.round((count / target) * 100)) : 100;
   return `
-    <article class="task-card ${done ? "is-done" : ""}">
+    <article class="task-card pathway-node ${done ? "is-done" : ""} ${next ? "next-node" : ""}">
       <div class="task-icon ${shared ? "shared-icon" : ""}">${shared ? "↗" : "✦"}</div>
       <div class="task-main">
         <div class="task-title-row"><h3>${escapeHtml(task.name)}</h3><span class="tag ${shared ? "shared-tag" : ""}">${shared ? "SHARED" : "PERSONAL"}</span></div>
         <p class="task-description">${escapeHtml(task.description || "One small step at a time.")}</p>
-        <div class="task-foot"><span class="streak">${count ? `🔥 ${count} day${count === 1 ? "" : "s"} in a row` : "Start your streak today"}</span><span class="task-schedule">${task.frequency === "weekly" ? `Weekly · ${new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(asDate(task.created_at))}` : "Daily"}</span></div>
-        <div class="milestone"><div class="milestone-label"><span>Next reward · ${escapeHtml(checkpointTitle)}</span><span>${Math.min(count, target)} / ${target}</span></div><div class="progress-track"><span style="width:${percentage}%"></span></div></div>
+        <div class="task-foot"><span class="streak">${status ? `🔥 ${status.days} scheduled-day streak${status.isAtRisk ? " · at risk" : ""}` : "Loading check-in history…"}</span><span class="task-schedule">${task.frequency === "weekly" ? `Weekly · ${new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(asDate(task.created_at))}` : "Daily"}</span></div>
+        ${loaded ? `<div class="milestone"><div class="milestone-label"><span>Next reward · ${escapeHtml(checkpointTitle)}</span><span>${Math.min(count, target)} / ${target} check-ins</span></div><div class="progress-track"><span style="width:${percentage}%"></span></div><div class="milestone-badges">${checkpoints.map((item) => `<span title="${escapeHtml(item.deserving?.title || "Checkpoint")}">${count >= item.day_threshold ? "✦" : "◇"} ${item.day_threshold}</span>`).join("")}</div></div>` : ""}
+        ${status?.isAtRisk ? `<button class="text-button" data-action="shield" data-task="${escapeHtml(task.id)}" ${state.busy || !state.profile.streak_shields ? "disabled" : ""}>Use shield (${Number(state.profile.streak_shields || 0)})</button>` : ""}
+        ${loaded && claimable ? `<button class="text-button" data-action="claim" data-task="${escapeHtml(task.id)}" data-checkpoint="${escapeHtml(claimable.id)}" ${state.busy ? "disabled" : ""}>Claim ${escapeHtml(claimable.deserving.title)}</button>` : ""}
         ${shared ? `<div class="partner-progress"><span>${progress.done ? "♥" : "♡"} ${progress.done}/${progress.total} checked in today</span><div class="partner-dots">${participantIds(task).map((id) => `<i class="${completionFor(task, new Date(), id) ? "filled" : ""}"></i>`).join("")}</div></div>` : ""}
       </div>
-      <button class="check-button ${done ? "checked" : ""}" data-action="toggle-task" data-task="${escapeHtml(task.id)}" aria-label="${done ? "Undo" : "Check in"} ${escapeHtml(task.name)}" ${state.busy ? "disabled" : ""}>${done ? "✓" : "+"}</button>
+      <button class="check-button ${done ? "checked" : ""}" data-action="toggle-task" data-task="${escapeHtml(task.id)}" aria-label="${done ? "Undo" : "Check in"} ${escapeHtml(task.name)}" ${state.busy || !loaded ? "disabled" : ""}>${done ? "✓" : "+"}</button>
     </article>`;
 }
 
@@ -292,20 +315,35 @@ function renderHome() {
   const progress = scheduled.length ? Math.round((doneCount / scheduled.length) * 100) : 0;
   const code = state.nest.invite_code || "------";
   const members = state.nest.pigeons || [];
+  const nextId = scheduled.find((task) => state.completions[task.id] && !ownCompletion(task))?.id;
+  const atRisk = scheduled.some((task) => state.completions[task.id] && taskStreak(task).isAtRisk);
+  const together = scheduled.some((task) => task.task_type === "shared" && progressFor(task).total === 2 && progressFor(task).done === 2);
+  const cosmetics = state.profile.unlocked_cosmetics || [];
+  const unlocked = new Set((state.profile.achievements || []).map((item) => item.type));
   return `
     <section class="welcome-row"><div><p class="eyebrow"><span class="eyebrow-dot"></span> YOUR DAILY QUEST</p><h1>Good things grow<br />with <span>consistency.</span></h1><p class="muted">Every check-in is a promise you keep to yourself.</p></div><div class="level-card"><div class="level-orb">✦</div><div><small>YOUR LEVEL</small><b>${escapeHtml(consistencyLabel(state.profile.total_tasks_completed || 0))}</b><span>${Number(state.profile.total_tasks_completed || 0)} total check-ins</span></div></div></section>
     <section class="summary-grid">
       <article class="summary-card progress-summary"><div class="summary-top"><span class="summary-icon">◉</span><span class="summary-caption">TODAY'S PROGRESS</span><span class="summary-date">${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date())}</span></div><div class="summary-value">${doneCount}<span> / ${scheduled.length}</span></div><p>${scheduled.length ? `${progress}% of today complete` : "Add a goal to get started"}</p><div class="summary-progress"><span style="width:${progress}%"></span></div></article>
-      <article class="summary-card partner-summary"><div class="summary-top"><span class="summary-icon">♡</span><span class="summary-caption">YOUR NEST</span><span class="nest-status">${members.length === 2 ? "TOGETHER" : "WAITING"}</span></div><div class="nest-name">${escapeHtml(state.nest.name)}</div><p>${members.length === 2 ? "Your partner is in your corner." : "Invite your person to join you."}</p><div class="invite-row"><span>INVITE CODE <b>${escapeHtml(code)}</b></span><button data-action="copy-code" title="Copy invite code">⧉</button></div></article>
+      <article class="summary-card partner-summary ${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "nest-banner" : ""}"><div class="summary-top"><span class="summary-icon">♡</span><span class="summary-caption">YOUR NEST</span><span class="nest-status">${members.length === 2 ? "TOGETHER" : "WAITING"}</span></div><div class="nest-name">${(state.nest.unlocked_cosmetics || []).includes("nest_banner") ? "✦ " : ""}${escapeHtml(state.nest.name)}</div><p>${members.length === 2 ? "Your partner is in your corner." : "Invite your person to join you."}</p><div class="invite-row"><span>INVITE CODE <b>${escapeHtml(code)}</b></span><button data-action="copy-code" title="Copy invite code">⧉</button></div></article>
     </section>
     <section class="section-heading"><div><p class="eyebrow">MAKE TODAY COUNT</p><h2>Today's goals <span class="count-badge">${scheduled.length}</span></h2></div><button class="button primary" data-action="new-task"><span>＋</span> New goal</button></section>
-    <section class="task-list">${scheduled.length ? scheduled.map(taskCard).join("") : `<div class="empty-state"><span>✦</span><h3>Your first goal starts here</h3><p>Choose one small habit you want to make part of your day.</p><button class="button primary" data-action="new-task">Create your first goal ↗</button></div>`}</section>
-    <section class="daily-quote"><span>“</span><p>Discipline is choosing what you want most over what you want now.</p><small>YOUR DAILY REMINDER</small></section>
-    ${renderModal()}`;
+    <section class="motivation-bar"><div class="companion ${atRisk ? "at-risk" : together ? "together" : ""} ${cosmetics.includes("pigeon_aura") ? "aura" : ""}" aria-label="${atRisk ? "Pigeon resting, streak at risk" : together ? "Pigeons celebrating together" : "Happy pigeon companion"}">${cosmetics.includes("pigeon_crown") ? "👑" : ""}${escapeHtml(avatarEmoji(state.profile.avatar))}${together ? "✨" : ""}</div><div><b>${atRisk ? "A streak needs a little care" : together ? "A shared victory!" : "Your companion is cheering you on"}</b><p>✦ ${Number(state.profile.coin_balance || 0)} coins · ${Number(state.nest.coin_balance || 0)} nest coins · ${Number(state.profile.streak_shields || 0)} shields</p><button class="text-button" data-action="reminders">${state.remindersEnabled ? "Turn off browser reminders" : "Enable browser reminders"}</button></div><button class="button secondary" data-action="shop">Reward shop</button></section>
+    ${state.pendingChest ? `<div class="alert error">Your checkpoint chest could not be awarded. <button class="text-button retry-chest" data-action="retry-chest">Retry chest</button></div>` : ""}
+    <section class="task-list pathway">${scheduled.length ? scheduled.map((task) => taskCard(task, task.id === nextId)).join("") : `<div class="empty-state"><span>✦</span><h3>Your first goal starts here</h3><p>Choose one small habit you want to make part of your day.</p><button class="button primary" data-action="new-task">Create your first goal ↗</button></div>`}</section>
+    <section class="achievement-shelf"><p class="eyebrow">YOUR MILESTONES</p><h2>Achievements</h2><div>${[["first_check_in", "First Flight"], ["first_shared_completion", "In Sync"], ["seven_day_streak", "Seven-Day Momentum"], ["first_checkpoint", "First Milestone"]].map(([type, title]) => `<span class="${unlocked.has(type) ? "unlocked" : ""}">${unlocked.has(type) ? "✦" : "◇"} ${title}</span>`).join("")}</div></section>
+    <section class="daily-quote"><span>“</span><p>Discipline is choosing what you want most over what you want now.</p><small>YOUR DAILY REMINDER</small></section>`;
 }
 
 function renderModal() {
   if (!state.modal) return "";
+  if (state.modal === "celebration") {
+    const moment = state.celebration;
+    return `<div class="celebration-screen" role="dialog" aria-modal="true" aria-labelledby="celebration-title"><div class="celebration-confetti" aria-hidden="true">✦ · ✧ · ✦ · ✧ · ✦</div><button class="celebration-skip" data-action="close-modal">Skip</button><div class="celebration-sigil">✦</div><p class="eyebrow">SYSTEM // MILESTONE</p><h2 id="celebration-title">${escapeHtml(moment.title)}</h2><p>${escapeHtml(moment.message)}</p>${moment.reward && moment.opened ? `<p class="chest-reward">CHEST OPENED · ${escapeHtml(moment.reward)}</p>` : ""}<button class="button primary" data-action="${moment.reward && !moment.opened ? "open-chest" : "close-modal"}">${moment.reward && !moment.opened ? "Open chest" : "Continue"}</button></div>`;
+  }
+  if (state.modal === "shop") {
+    const items = [["pigeon_aura", "Pigeon Aura", 60, false], ["pigeon_crown", "Pigeon Crown", 100, false], ["streak_shield", "Streak Shield", 40, false], ["nest_banner", "Nest Banner", 80, true]];
+    return `<div class="modal-backdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shop-title"><button class="modal-close" data-action="close-modal" aria-label="Close">×</button><p class="eyebrow">YOUR REWARDS</p><h2 id="shop-title">Reward shop</h2><p class="muted">${Number(state.profile.coin_balance || 0)} coins · ${Number(state.nest.coin_balance || 0)} nest coins</p>${state.modalError ? `<div class="alert error" role="alert">${escapeHtml(state.modalError)}</div>` : ""}<div class="shop-list">${items.map(([id, title, price, nest]) => `<div><span>✦ ${title}<small>${nest ? "Nest coins" : "Personal coins"}</small></span><button class="button secondary" data-action="purchase" data-item="${id}" ${state.busy ? "disabled" : ""}>${price} coins</button></div>`).join("")}</div></section></div>`;
+  }
   if (state.modal === "goal") {
     const draft = state.goalDraft;
     return `<div class="modal-backdrop"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="goal-title"><button class="modal-close" data-action="close-modal" aria-label="Close">×</button><p class="eyebrow">BUILD YOUR ROUTINE</p><h2 id="goal-title">Create a new goal</h2><p class="muted">Small, repeatable steps lead to the best rewards.</p>
@@ -328,6 +366,9 @@ function renderActivity() {
   const daysInMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
   const todayKey = localDateKey(new Date());
   const filteredTasks = state.tasks.filter((task) => (task.task_type !== "personal" || task.created_by === state.user.uid) && (state.filter === "both" || task.task_type === state.filter));
+  if (filteredTasks.some((task) => !state.completions[task.id] || state.completionErrors[task.id])) {
+    return `<section class="activity-heading"><h1>Activity</h1><p class="muted">Check-in history is unavailable. Progress will appear when it has loaded.</p></section>`;
+  }
   const monthDates = Array.from({ length: daysInMonth }, (_, index) => new Date(date.getFullYear(), date.getMonth(), index + 1));
   let doneTotal = 0;
   let scheduledTotal = 0;
@@ -352,6 +393,7 @@ function renderActivity() {
     (task.task_type !== "personal" || task.created_by === state.user.uid) &&
     (state.filter === "both" || task.task_type === state.filter) && isScheduled(task, selected));
   const isFuture = selected > new Date();
+  const claimsForDay = (state.claims || []).filter((claim) => claim.date_claimed === state.selectedDate && (state.filter === "both" || claim.task_type === state.filter));
   const dayRows = selectedTasks.length ? selectedTasks.map((task) => {
     const progress = progressFor(task, selected);
     const mine = ownCompletion(task, selected);
@@ -363,7 +405,7 @@ function renderActivity() {
       <div class="calendar-grid">${["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"].map((day) => `<span class="calendar-weekday">${day}</span>`).join("")}${cells.join("")}</div>
       <div class="calendar-legend"><span><i class="legend-dot low"></i>Started</span><span><i class="legend-dot mid"></i>In progress</span><span><i class="legend-dot full"></i>Complete</span></div>
     </div><aside class="activity-aside"><article class="activity-stat"><p class="eyebrow">THIS MONTH</p><div class="activity-percent">${pct}<span>%</span></div><p>${Math.round(doneTotal * 10) / 10} of ${scheduledTotal} scheduled check-ins</p><div class="summary-progress"><span style="width:${pct}%"></span></div><div class="perfect-days"><span>✦</span><b>${perfectDays}</b><small>perfect day${perfectDays === 1 ? "" : "s"}</small></div></article>
-      <article class="day-detail"><p class="eyebrow">${selectedDateIsToday(selected) ? "TODAY" : isFuture ? "UPCOMING" : "DAY DETAILS"}</p><h3>${new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" }).format(selected)}</h3><div class="day-task-list">${dayRows}</div></article></aside></section>`;
+      <article class="day-detail"><p class="eyebrow">${selectedDateIsToday(selected) ? "TODAY" : isFuture ? "UPCOMING" : "DAY DETAILS"}</p><h3>${new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" }).format(selected)}</h3><div class="day-task-list">${dayRows}</div>${state.claims === null ? `<p class="muted">Reward history unavailable.</p>` : claimsForDay.length ? `<p class="eyebrow">CLAIMED REWARDS</p>${claimsForDay.map((claim) => `<p class="muted">✦ ${escapeHtml(claim.deserving?.title || "Reward")}</p>`).join("")}` : ""}</article></aside></section>`;
 }
 
 function selectedDateIsToday(date) {
@@ -454,6 +496,23 @@ function friendlyError(error) {
 
 function subscribeProfile(user) {
   clearListeners();
+  try {
+    const stored = localStorage.getItem(`ppp-pending-chest-${user.uid}`);
+    if (stored) {
+      const pending = JSON.parse(stored);
+      if (typeof pending.completionId !== "string" || typeof pending.nestId !== "string") throw new Error("Saved chest retry data is invalid.");
+      state.pendingChest = pending;
+    }
+  } catch (error) {
+    state.error = `Could not restore a pending chest. ${friendlyError(error)}`;
+  }
+  claimsUnsubscribe = onSnapshot(query(collection(db, "claimed_deservings"), where("pigeon_id", "==", user.uid)), (snapshot) => {
+    state.claims = snapshot.docs.map((item) => item.data());
+    render();
+  }, (error) => {
+    state.claims = null;
+    showMessage(`Could not load reward history. ${friendlyError(error)}`);
+  });
   profileUnsubscribe = onSnapshot(doc(db, "pigeons", user.uid), (snapshot) => {
     if (!snapshot.exists()) {
       state.profile = null;
@@ -462,7 +521,6 @@ function subscribeProfile(user) {
       return;
     }
     state.profile = snapshot.data();
-    state.error = "";
     if (!state.profile.nest_id) {
       nestUnsubscribe?.();
       tasksUnsubscribe?.();
@@ -483,6 +541,7 @@ function subscribeNest(nestId) {
   completionListeners = new Map();
   state.tasks = [];
   state.completions = {};
+  state.completionErrors = {};
   nestUnsubscribe = onSnapshot(doc(db, "nests", nestId), async (snapshot) => {
     if (!snapshot.exists()) {
       state.nest = null;
@@ -506,18 +565,24 @@ function subscribeTasks(nestId) {
         unsubscribe();
         completionListeners.delete(id);
         delete state.completions[id];
+        delete state.completionErrors[id];
       }
     });
     for (const task of tasks) {
       if (completionListeners.has(task.id)) continue;
       const completionsQuery = query(collection(db, "task_completions"), where("task_id", "==", task.id));
       completionListeners.set(task.id, onSnapshot(completionsQuery, (completionSnapshot) => {
+        delete state.completionErrors[task.id];
         state.completions[task.id] = Object.fromEntries(completionSnapshot.docs.map((item) => {
           const completion = item.data();
           return [`${completion.pigeon_id}_${completion.date}`, completion];
         }));
         render();
-      }, (error) => showMessage(`Could not load check-ins. ${friendlyError(error)}`)));
+      }, (error) => {
+        delete state.completions[task.id];
+        state.completionErrors[task.id] = true;
+        showMessage(`Could not load check-ins for ${task.name}. ${friendlyError(error)}`);
+      }));
     }
     state.tasks = tasks;
     render();
@@ -652,42 +717,282 @@ async function createTask(form) {
 
 async function toggleTask(taskId) {
   const task = state.tasks.find((item) => item.id === taskId);
-  if (!task || !isScheduled(task, new Date())) return;
+  if (!task || !isScheduled(task, new Date()) || !state.completions[taskId]) return;
+  if (state.pendingChest) {
+    showMessage("Retry your pending checkpoint chest before another check-in.");
+    return;
+  }
   const complete = !ownCompletion(task);
+  const historyReady = state.tasks.filter((item) => item.task_type === "shared" || item.created_by === state.user.uid)
+    .every((item) => state.completions[item.id] && !state.completionErrors[item.id]);
+  const previousCount = Object.values(state.completions[task.id]).filter((item) => item.pigeon_id === state.user.uid && item.is_complete).length;
+  const checkpoint = complete
+    ? (task.checkpoints || []).find((item) => previousCount < item.day_threshold && previousCount + 1 >= item.day_threshold)
+    : null;
+  const previousStreak = taskStreak(task).days;
+  const previousToday = Object.values(state.completions).some((items) => Object.values(items).some((item) => item.pigeon_id === state.user.uid && item.date === localDateKey(new Date()) && item.is_complete));
+  const priorCompletions = Object.values(state.completions).flatMap((items) => Object.values(items)).filter((item) => item.pigeon_id === state.user.uid && item.is_complete);
+  const previousTaskDates = Object.values(state.completions[task.id]).filter((item) => item.pigeon_id === state.user.uid && item.is_complete).map((item) => item.date);
   state.busy = true;
+  state.error = "";
   render();
-  const completionId = `${task.id}_${state.user.uid}_${localDateKey(new Date())}`;
+  const now = new Date();
+  const date = localDateKey(now);
+  const completionId = `${task.id}_${state.user.uid}_${date}`;
   const completionRef = doc(db, "task_completions", completionId);
   const profileRef = doc(db, "pigeons", state.user.uid);
+  const nestRef = doc(db, "nests", task.nest_id);
+  const partner = task.task_type === "shared" ? (state.nest.pigeons || []).find((id) => id !== state.user.uid) : null;
+  const partnerRef = partner ? doc(db, "task_completions", `${task.id}_${partner}_${date}`) : null;
   try {
-    await runTransaction(db, async (transaction) => {
+    if (checkpoint) savePendingChest({ completionId, nestId: task.nest_id, checkpointId: checkpoint.id });
+    const changed = await runTransaction(db, async (transaction) => {
       const previous = await transaction.get(completionRef);
       const wasComplete = previous.exists() && previous.data().is_complete === true;
+      if (complete === wasComplete) return false;
+      const partnerDoc = partnerRef ? await transaction.get(partnerRef) : null;
+      const partnerComplete = partnerDoc?.exists() && partnerDoc.data().is_complete === true;
+      const version = complete ? transactionVersion(now) : transactionVersion(previous.data()?.updated_at || previous.data()?.created_at);
+      const ids = {
+        personal: `checkin_${completionId}_${version}`,
+        nest: `nest_checkin_${completionId}_${version}`,
+        personalReversal: `reversal_checkin_${completionId}_${version}`,
+        nestReversal: `reversal_nest_checkin_${completionId}_${version}`,
+      };
+      if (partnerComplete) {
+        const pairVersion = [version, transactionVersion(partnerDoc.data().updated_at)].sort().join("_");
+        ids.together = `together_${task.id}_${date}_${pairVersion}`;
+        ids.togetherReversal = `reversal_together_${task.id}_${date}_${pairVersion}`;
+      }
+      const refs = Object.fromEntries(Object.entries(ids).map(([key, id]) => [key, doc(db, "coin_transactions", id)]));
+      const snapshots = {};
+      for (const [key, ref] of Object.entries(refs)) snapshots[key] = await transaction.get(ref);
+      const event = (scope, amount, reason, checkInId = completionId) => ({
+        pigeon_id: state.user.uid, nest_id: task.nest_id, scope, amount, reason, check_in_id: checkInId, created_at: now,
+      });
       transaction.set(completionRef, {
         id: completionId,
         task_id: task.id,
         pigeon_id: state.user.uid,
-        date: localDateKey(new Date()),
+        date,
         is_complete: complete,
-        created_at: previous.exists() ? previous.data().created_at : serverTimestamp(),
-        updated_at: serverTimestamp(),
+        created_at: previous.exists() ? previous.data().created_at : now,
+        updated_at: now,
       });
-      if (complete !== wasComplete) {
-        transaction.update(profileRef, {
-          total_tasks_completed: increment(complete ? 1 : -1),
-          last_active_at: serverTimestamp(),
-        });
+      let pigeonDelta = 0;
+      let nestDelta = 0;
+      if (complete) {
+        if (!snapshots.personal.exists()) {
+          pigeonDelta += 10;
+          transaction.set(refs.personal, event("pigeon", 10, "check_in"));
+        }
+        if (task.task_type === "shared" && !snapshots.nest.exists()) {
+          nestDelta += 5;
+          transaction.set(refs.nest, event("nest", 5, "shared_check_in"));
+        }
+        if (partnerComplete && state.nest.pigeons.length === 2 && !snapshots.together.exists()) {
+          nestDelta += 5;
+          transaction.set(refs.together, event("nest", 5, "together_bonus", `${task.id}_${date}`));
+        }
+      } else {
+        if (snapshots.personal.exists() && !snapshots.personalReversal.exists()) {
+          pigeonDelta -= 10;
+          transaction.set(refs.personalReversal, event("pigeon", -10, "check_in_reversal"));
+        }
+        if (snapshots.nest.exists() && !snapshots.nestReversal.exists()) {
+          nestDelta -= 5;
+          transaction.set(refs.nestReversal, event("nest", -5, "shared_check_in_reversal"));
+        }
+        if (partnerComplete && snapshots.together.exists() && !snapshots.togetherReversal.exists()) {
+          nestDelta -= 5;
+          transaction.set(refs.togetherReversal, event("nest", -5, "together_bonus_reversal", `${task.id}_${date}`));
+        }
       }
+      transaction.update(profileRef, { total_tasks_completed: increment(complete ? 1 : -1), last_active_at: now, ...(pigeonDelta ? { coin_balance: increment(pigeonDelta) } : {}) });
+      if (nestDelta) transaction.update(nestRef, { coin_balance: increment(nestDelta) });
+      return true;
     });
+    if (changed && complete) {
+      let reward;
+      if (checkpoint) {
+        try {
+          reward = await awardChest(completionId, task.nest_id);
+          await unlockAchievement("first_checkpoint");
+          savePendingChest(null);
+        } catch (error) {
+          state.error = `Check-in saved, but the chest failed. Retry it below. ${friendlyError(error)}`;
+        }
+      }
+      const nextDates = previousTaskDates;
+      nextDates.push(date);
+      const newStreak = streak(task, nextDates, state.profile.shielded_dates || [], now).days;
+      const milestones = [];
+      if (historyReady) {
+        if (!priorCompletions.length) milestones.push("first_check_in");
+        if (task.task_type === "shared" && !state.tasks.some((item) => item.task_type === "shared" && priorCompletions.some((done) => done.task_id === item.id))) milestones.push("first_shared_completion");
+      }
+      if (previousStreak < 7 && newStreak >= 7) milestones.push("seven_day_streak");
+      for (const milestone of milestones) await unlockAchievement(milestone);
+      const streakMilestone = [7, 14, 30].find((value) => previousStreak < value && newStreak >= value);
+      if (checkpoint || (historyReady && !previousToday) || streakMilestone) {
+        state.celebration = { title: checkpoint ? "Checkpoint reached" : streakMilestone ? `${streakMilestone}-day momentum` : "Check-in complete", message: checkpoint ? `You've reached ${checkpoint.day_threshold} check-ins for ${task.name}.` : "Your progress is recorded. Keep the path moving.", reward: reward?.title };
+        state.modal = "celebration";
+        navigator.vibrate?.(80);
+        playCelebrationSound();
+      }
+    }
     state.busy = false;
-    state.error = "";
-    showMessage(complete ? "Check-in saved. Keep that promise to yourself." : "Check-in removed.", "success");
+    if (!state.error) showMessage(complete ? "Check-in saved. Keep that promise to yourself." : "Check-in removed.", "success");
+    else render();
   } catch (error) {
     state.busy = false;
-    state.error = error?.code === "permission-denied"
-      ? `Check-in was not saved. ${friendlyError(error)}`
-      : friendlyError(error);
+    state.error = `Check-in or its follow-up could not be completed. ${friendlyError(error)}`;
     render();
+  }
+}
+
+function playCelebrationSound() {
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContext) return;
+  try {
+    const context = new AudioContext();
+    const oscillator = context.createOscillator();
+    const volume = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(660, context.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(990, context.currentTime + 0.15);
+    volume.gain.setValueAtTime(0.06, context.currentTime);
+    volume.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.22);
+    oscillator.connect(volume);
+    volume.connect(context.destination);
+    oscillator.onended = () => context.close().catch((error) => showMessage(`Celebration audio could not close. ${friendlyError(error)}`));
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.22);
+  } catch (error) {
+    showMessage(`Celebration sound is unavailable. ${friendlyError(error)}`);
+  }
+}
+
+async function awardChest(checkInId, nestId) {
+  const reward = chestReward(checkInId);
+  const ref = doc(db, "coin_transactions", `chest_${checkInId}`);
+  const completionRef = doc(db, "task_completions", checkInId);
+  const profileRef = doc(db, "pigeons", state.user.uid);
+  const now = new Date();
+  await runTransaction(db, async (transaction) => {
+    const event = await transaction.get(ref);
+    if (event.exists()) return;
+    const completion = await transaction.get(completionRef);
+    if (!completion.exists() || !completion.data().is_complete || completion.data().pigeon_id !== state.user.uid) {
+      throw new Error("The checkpoint check-in is not complete.");
+    }
+    const profile = await transaction.get(profileRef);
+    if (!profile.exists()) throw new Error("Your profile could not be found.");
+    const fields = reward.type === "coins" ? { coin_balance: increment(reward.amount) }
+      : reward.type === "cosmetic" ? { unlocked_cosmetics: arrayUnion(reward.value) }
+        : { streak_shields: increment(1) };
+    transaction.update(profileRef, fields);
+    transaction.set(ref, {
+      pigeon_id: state.user.uid, nest_id: nestId, scope: "pigeon", amount: reward.amount || 0,
+      reason: "checkpoint_chest", check_in_id: checkInId, created_at: now,
+      reward_type: reward.type, ...(reward.value ? { reward_value: reward.value } : {}),
+    });
+  });
+  return reward;
+}
+
+const achievementDetails = {
+  first_check_in: ["First Flight", "Completed your first task check-in."],
+  first_shared_completion: ["In Sync", "Completed a shared task with your nest."],
+  seven_day_streak: ["Seven-Day Momentum", "Kept a task streak alive for seven scheduled days."],
+  first_checkpoint: ["First Milestone", "Reached your first task checkpoint."],
+};
+
+async function unlockAchievement(type) {
+  const profileRef = doc(db, "pigeons", state.user.uid);
+  const now = new Date();
+  await runTransaction(db, async (transaction) => {
+    const profile = await transaction.get(profileRef);
+    if (!profile.exists()) throw new Error("Your profile could not be found.");
+    const id = `${state.user.uid}_${type}`;
+    if ((profile.data().achievements || []).some((item) => item.id === id)) return;
+    const [title, description] = achievementDetails[type];
+    transaction.update(profileRef, { achievements: arrayUnion({
+      id, nest_id: state.nest.id, pigeon_id: state.user.uid, type, title, description, unlocked_at: now,
+    }) });
+  });
+}
+
+async function purchaseItem(itemId) {
+  const prices = { pigeon_aura: 60, pigeon_crown: 100, streak_shield: 40, nest_banner: 80 };
+  const price = prices[itemId];
+  if (!price) throw new Error("That shop item is unavailable.");
+  const isNest = itemId === "nest_banner";
+  const balanceRef = doc(db, isNest ? "nests" : "pigeons", isNest ? state.nest.id : state.user.uid);
+  const eventRef = doc(db, "coin_transactions", `purchase_${crypto.randomUUID()}`);
+  const now = new Date();
+  await runTransaction(db, async (transaction) => {
+    const balance = await transaction.get(balanceRef);
+    if (!balance.exists()) throw new Error("Your profile or nest could not be found.");
+    if (itemId !== "streak_shield" && (balance.data().unlocked_cosmetics || []).includes(itemId)) throw new Error("You already own that item.");
+    if ((balance.data().coin_balance || 0) < price) throw new Error("You don't have enough coins for this item.");
+    transaction.update(balanceRef, {
+      coin_balance: increment(-price), updated_at: now,
+      ...(itemId === "streak_shield" ? { streak_shields: increment(1) } : { unlocked_cosmetics: arrayUnion(itemId) }),
+    });
+    transaction.set(eventRef, { pigeon_id: state.user.uid, nest_id: state.nest.id, scope: isNest ? "nest" : "pigeon", amount: -price, reason: "shop_purchase", item_id: itemId, created_at: now });
+  });
+}
+
+async function useShield(task) {
+  const date = localDateKey(new Date());
+  const shieldKey = `${task.id}_${date}`;
+  const profileRef = doc(db, "pigeons", state.user.uid);
+  const eventRef = doc(db, "coin_transactions", `shield_use_${state.user.uid}_${shieldKey}`);
+  await runTransaction(db, async (transaction) => {
+    const profile = await transaction.get(profileRef);
+    const event = await transaction.get(eventRef);
+    if (!profile.exists()) throw new Error("Your profile could not be found.");
+    if ((profile.data().streak_shields || 0) < 1) throw new Error("You don't have a streak shield available.");
+    if ((profile.data().shielded_dates || []).includes(shieldKey) || event.exists()) throw new Error("A shield has already been used for this task today.");
+    transaction.update(profileRef, { streak_shields: increment(-1), shielded_dates: arrayUnion(shieldKey) });
+    transaction.set(eventRef, { pigeon_id: state.user.uid, nest_id: task.nest_id, scope: "pigeon", amount: 0, reason: "streak_shield_used", item_id: "streak_shield", shielded_date: date, task_id: task.id, created_at: new Date() });
+  });
+}
+
+async function claimCheckpoint(task, checkpoint) {
+  const count = Object.values(state.completions[task.id] || {}).filter((item) => item.pigeon_id === state.user.uid && item.is_complete).length;
+  if (!state.completions[task.id] || count < checkpoint.day_threshold) throw new Error("This checkpoint is not ready to claim.");
+  const id = `${task.id}_${state.user.uid}_${checkpoint.id}`;
+  const ref = doc(db, "claimed_deservings", id);
+  await runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(ref);
+    if (existing.exists()) throw new Error("This deserving has already been claimed.");
+    transaction.set(ref, { id, task_id: task.id, deserving: checkpoint.deserving, pigeon_id: state.user.uid, date_claimed: localDateKey(new Date()), claimed_at: new Date(), task_type: task.task_type });
+  });
+}
+
+function maybeSendReminder() {
+  if (!state.remindersEnabled || !state.user || !state.nest || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const now = new Date();
+  const today = localDateKey(now);
+  if (now.getHours() < 19 || lastReminderDate === today) return;
+  const tasks = state.tasks.filter((task) => task.task_type === "shared" || task.created_by === state.user.uid);
+  if (tasks.some((task) => !state.completions[task.id] || state.completionErrors[task.id])) return;
+  const atRisk = tasks.filter((task) => taskStreak(task).isAtRisk);
+  const upcoming = tasks.filter((task) => {
+    const count = Object.values(state.completions[task.id]).filter((item) => item.pigeon_id === state.user.uid && item.is_complete).length;
+    return (task.checkpoints || []).some((checkpoint) => checkpoint.day_threshold === count + 1);
+  });
+  if (!atRisk.length && !upcoming.length) return;
+  try {
+    new Notification(atRisk.length ? "SYSTEM // Your streak needs you" : "Your next reward is close!", {
+      body: atRisk.length ? `${atRisk.length} streak${atRisk.length === 1 ? " is" : "s are"} at risk today.` : `${upcoming.length} reward${upcoming.length === 1 ? " is" : "s are"} one check-in away.`,
+      tag: `pigeon-reminder-${today}`,
+    });
+    lastReminderDate = today;
+  } catch (error) {
+    showMessage(`Browser reminder could not be shown. ${friendlyError(error)}`);
   }
 }
 
@@ -786,6 +1091,77 @@ root.addEventListener("click", async (event) => {
     render();
   } else if (action === "toggle-task") {
     await toggleTask(button.dataset.task);
+  } else if (action === "shop") {
+    state.modal = "shop";
+    state.modalError = "";
+    render();
+  } else if (action === "reminders") {
+    try {
+      if (state.remindersEnabled) {
+        localStorage.setItem("ppp-reward-reminders", "disabled");
+        state.remindersEnabled = false;
+      } else {
+        if (typeof Notification === "undefined") throw new Error("This browser does not support notifications.");
+        if (await Notification.requestPermission() !== "granted") throw new Error("Notification permission was not granted.");
+        localStorage.setItem("ppp-reward-reminders", "enabled");
+        state.remindersEnabled = true;
+        maybeSendReminder();
+      }
+    } catch (error) {
+      state.error = `Could not update browser reminders. ${friendlyError(error)}`;
+    }
+    render();
+  } else if (action === "open-chest") {
+    state.celebration.opened = true;
+    render();
+  } else if (["purchase", "shield", "claim", "retry-chest"].includes(action)) {
+    if (state.busy) return;
+    state.busy = true;
+    state.error = "";
+    state.modalError = "";
+    render();
+    try {
+      if (action === "purchase") {
+        await purchaseItem(button.dataset.item);
+        state.modal = null;
+        showMessage("Unlocked. Your balance has been updated.", "success");
+      } else if (action === "retry-chest") {
+        const pending = state.pendingChest;
+        const completion = await getDoc(doc(db, "task_completions", pending.completionId));
+        if (!completion.exists() || !completion.data().is_complete) {
+          savePendingChest(null);
+          throw new Error("The check-in was not saved. Please check in again.");
+        }
+        const task = state.tasks.find((item) => item.id === completion.data().task_id);
+        const checkpoint = task?.checkpoints?.find((item) => item.id === pending.checkpointId);
+        if (!task || !state.completions[task.id] || !checkpoint) throw new Error("Checkpoint history is unavailable. Try again.");
+        const count = Object.values(state.completions[task.id]).filter((item) => item.pigeon_id === state.user.uid && item.is_complete).length;
+        if (count < checkpoint.day_threshold) throw new Error("The checkpoint has not been reached yet.");
+        const reward = await awardChest(pending.completionId, pending.nestId);
+        await unlockAchievement("first_checkpoint");
+        savePendingChest(null);
+        state.celebration = { title: "Checkpoint reward", message: "Your checkpoint reward is ready.", reward: reward.title };
+        state.modal = "celebration";
+      } else {
+        const task = state.tasks.find((item) => item.id === button.dataset.task);
+        if (!task || !state.completions[task.id]) throw new Error("Goal history is unavailable. Try again.");
+        if (action === "shield") {
+          if (!taskStreak(task).isAtRisk) throw new Error("This streak is not currently at risk.");
+          await useShield(task);
+          showMessage("Your streak is protected today.", "success");
+        } else {
+          const checkpoint = (task.checkpoints || []).find((item) => item.id === button.dataset.checkpoint);
+          if (!checkpoint || !state.claims) throw new Error("Reward history is unavailable. Try again.");
+          await claimCheckpoint(task, checkpoint);
+          showMessage("Your deserving was added to reward history.", "success");
+        }
+      }
+    } catch (error) {
+      if (action === "purchase") state.modalError = friendlyError(error);
+      else state.error = friendlyError(error);
+    }
+    state.busy = false;
+    render();
   } else if (action === "copy-code") {
     try {
       await navigator.clipboard.writeText(state.nest.invite_code);
@@ -838,3 +1214,4 @@ async function start() {
 }
 
 start();
+setInterval(maybeSendReminder, 60_000);

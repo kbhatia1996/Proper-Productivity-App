@@ -61,7 +61,7 @@ final class FirebaseService: NSObject, ObservableObject {
     
     func createTask(nestId: String, name: String, description: String, type: Task.TaskType, frequency: Task.Frequency, checkpoints: [Checkpoint]) async -> Task? { nil }
     func fetchTasks(nestId: String) async -> [Task]? { tasks }
-    func markTaskComplete(taskId: String, pigeonId: String, date: String, isComplete: Bool) async {}
+    func markTaskComplete(taskId: String, pigeonId: String, date: String, isComplete: Bool) async -> Bool { true }
     func fetchCompletions(taskId: String, pigeonId: String) async -> [TaskCompletion]? {
         if failCompletionFetchFor.contains(pigeonId) { return nil }
         return completions[taskId]?[pigeonId] ?? []

@@ -40,6 +40,44 @@
   --shadow: 0 24px 70px rgba(37, 24, 52, .08);
 }
 
+.motivation-bar { display: flex; align-items: center; gap: 16px; margin: 20px 0; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.motivation-bar > div:nth-child(2) { flex: 1; }
+.motivation-bar b { font-size: 13px; }
+.motivation-bar p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.nest-banner { border-color: var(--gold); box-shadow: inset 0 3px 0 var(--gold); }
+.alert .retry-chest { position: static; font-size: 12px; }
+.companion { display: grid; width: 58px; height: 58px; flex: 0 0 auto; place-items: center; border-radius: 50%; font-size: 29px; animation: companion-bob 1.4s ease-in-out infinite alternate; }
+.companion.aura { box-shadow: 0 0 18px var(--purple), inset 0 0 0 2px var(--purple); }
+.companion.at-risk { filter: saturate(.7); animation-duration: 2.4s; }
+.companion.together { animation-duration: .5s; }
+.pathway { position: relative; padding-left: 26px; }
+.pathway::before { position: absolute; top: 20px; bottom: 20px; left: 8px; border-left: 2px dashed var(--purple); content: ""; opacity: .5; }
+.pathway-node { position: relative; }
+.pathway-node:nth-child(even) { margin-left: min(6%, 45px); }
+.pathway-node::before { position: absolute; left: -25px; top: 28px; width: 12px; height: 12px; border: 2px solid var(--purple); border-radius: 50%; background: var(--bg); content: ""; }
+.pathway-node.is-done::before { background: var(--gold); border-color: var(--gold); }
+.pathway-node.next-node::before { animation: path-pulse 1.3s ease-in-out infinite alternate; }
+.milestone-badges { display: flex; gap: 12px; margin-top: 8px; color: var(--gold); font-size: 10px; }
+.achievement-shelf { margin-top: 28px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.achievement-shelf h2 { font-size: 18px; }
+.achievement-shelf div { display: flex; flex-wrap: wrap; gap: 8px; }
+.achievement-shelf span { padding: 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--quiet); font-size: 11px; }
+.achievement-shelf .unlocked { color: var(--gold-light); border-color: var(--gold); }
+.shop-list { display: grid; gap: 10px; margin-top: 18px; }
+.shop-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; font-size: 13px; }
+.shop-list small { display: block; margin-top: 4px; color: var(--muted); }
+.celebration-screen { position: fixed; z-index: 20; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 30px; background: radial-gradient(circle, #251645, #0d0b12 65%); color: #f4f0f8; text-align: center; }
+.celebration-screen h2 { margin: 0; font: 600 clamp(30px, 6vw, 52px) "Space Grotesk", sans-serif; color: #f4cf83; }
+.celebration-screen p { margin: 0; }
+.celebration-skip { position: absolute; top: 25px; right: 25px; border: 0; background: transparent; color: #f4f0f8; cursor: pointer; }
+.celebration-confetti { position: absolute; inset: 5% 0 auto; color: #e9b95e; font-size: clamp(24px, 5vw, 48px); letter-spacing: 1.1em; pointer-events: none; animation: companion-bob 1s ease-in-out infinite alternate; }
+.celebration-sigil { display: grid; width: 145px; height: 145px; place-items: center; border: 2px solid #a57aff; border-radius: 50%; box-shadow: 0 0 42px #7544c4; color: #f4cf83; font-size: 70px; animation: path-pulse 1s ease-in-out infinite alternate; }
+.chest-reward { color: #f4cf83; }
+@keyframes companion-bob { to { transform: translateY(-5px) rotate(4deg); } }
+@keyframes path-pulse { to { box-shadow: 0 0 16px 5px var(--purple); } }
+@media (prefers-reduced-motion: reduce) { .companion, .pathway-node.next-node::before, .celebration-sigil, .celebration-confetti { animation: none; } }
+@media (max-width: 520px) { .motivation-bar { flex-wrap: wrap; } .motivation-bar > button { width: 100%; } }
+
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); color: var(--text); }
 button, input, textarea, select { font: inherit; }

@@ -75,6 +75,9 @@ final class RewardNotificationService {
         }
 
         var upcomingRewards: [(task: String, reward: String)] = []
+        var atRiskTasks: [String] = []
+        let calendar = Calendar.current
+        let now = Date()
         for task in tasks where task.taskType == .shared || task.createdBy == pigeonId {
             guard let completions = await FirebaseService.shared.fetchCompletions(
                 taskId: task.id,
@@ -87,37 +90,67 @@ final class RewardNotificationService {
                 )
             }
 
-            let completedCount = completions.filter(\.isComplete).count
+            let done = completions.filter(\.isComplete)
+            let completedCount = done.count
             guard let nextCheckpoint = task.checkpoints
                 .sorted(by: { $0.order < $1.order })
-                .first(where: { $0.dayThreshold > completedCount }),
-                  nextCheckpoint.dayThreshold - completedCount == 1 else {
+                .first(where: { $0.dayThreshold > completedCount }) else {
+                let status = MotivationSystem.streak(
+                    for: task,
+                    completionDates: Set(done.map(\.date)),
+                    through: now,
+                    calendar: calendar
+                )
+                if status.isAtRisk { atRiskTasks.append(task.name) }
                 continue
             }
-            upcomingRewards.append((task.name, nextCheckpoint.deserving.title))
+            if nextCheckpoint.dayThreshold - completedCount == 1 {
+                upcomingRewards.append((task.name, nextCheckpoint.deserving.title))
+            }
+            let status = MotivationSystem.streak(
+                for: task,
+                completionDates: Set(done.map(\.date)),
+                through: now,
+                calendar: calendar
+            )
+            if status.isAtRisk { atRiskTasks.append(task.name) }
         }
 
         guard generation == refreshGeneration else { return }
-        guard !upcomingRewards.isEmpty else {
+        var todayAtReminder = calendar.dateComponents([.year, .month, .day], from: now)
+        todayAtReminder.hour = 19
+        todayAtReminder.minute = 0
+        todayAtReminder.second = 0
+        let isReminderTimeUpcoming = calendar.date(from: todayAtReminder).map { $0 > now } ?? false
+        let hasDueAtRisk = !atRiskTasks.isEmpty && isReminderTimeUpcoming
+        guard !upcomingRewards.isEmpty || hasDueAtRisk else {
             center.removePendingNotificationRequests(withIdentifiers: [reminderIdentifier])
             return
         }
 
         let content = UNMutableNotificationContent()
-        content.title = upcomingRewards.count == 1
-            ? "Your next reward is close!"
-            : "Your rewards are within reach!"
-        if let reward = upcomingRewards.first, upcomingRewards.count == 1 {
+        if hasDueAtRisk {
+            content.title = "SYSTEM // Your streak needs you"
+            content.body = atRiskTasks.count == 1
+                ? "\(atRiskTasks[0]) is scheduled today. A check-in will keep your streak alive."
+                : "\(atRiskTasks.count) streaks are at risk today. A check-in will keep them alive."
+        } else if let reward = upcomingRewards.first, upcomingRewards.count == 1 {
+            content.title = "Your next reward is close!"
             content.body = "Just one more check-in for \(reward.task) unlocks \(reward.reward). You've got this!"
         } else {
+            content.title = "Your rewards are within reach!"
             content.body = "\(upcomingRewards.count) deservings are one check-in away. Complete a task today and keep your momentum going!"
         }
         content.sound = .default
 
-        var reminderTime = DateComponents()
-        reminderTime.hour = 19
-        reminderTime.minute = 0
-        let trigger = UNCalendarNotificationTrigger(dateMatching: reminderTime, repeats: true)
+        let repeats: Bool
+        if hasDueAtRisk {
+            repeats = false
+        } else {
+            repeats = true
+        }
+        let reminderTime = hasDueAtRisk ? todayAtReminder : DateComponents(hour: 19, minute: 0)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: reminderTime, repeats: repeats)
         let request = UNNotificationRequest(
             identifier: reminderIdentifier,
             content: content,

@@ -10,6 +10,10 @@ struct Achievement: Identifiable, Codable {
     let unlockedAt: Date
     
     enum AchievementType: String, Codable {
+        case firstCheckIn = "first_check_in"
+        case firstSharedCompletion = "first_shared_completion"
+        case sevenDayStreak = "seven_day_streak"
+        case firstCheckpoint = "first_checkpoint"
         case checkpoint_unlock      // Hit a checkpoint
         case weekly_perfect         // 7/7 days all tasks
         case couple_milestone       // Both pigeons hit checkpoint together

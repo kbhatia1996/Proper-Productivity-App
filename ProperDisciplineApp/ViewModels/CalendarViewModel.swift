@@ -169,7 +169,7 @@ class CalendarViewModel: ObservableObject {
         let people = participants(of: task)
         guard !people.isEmpty else { return 0 }
         let done = people.filter { doneDates[task.id]?[$0]?.contains(key) == true }.count
-        return Double(done) / Double(people.count)
+        return MotivationSystem.sharedCredit(completedMembers: done, participantCount: people.count)
     }
     
     private func rawDay(_ date: Date) -> CalendarDayProgress {
@@ -333,6 +333,21 @@ class CalendarViewModel: ObservableObject {
             let claims = claimedDeservings.filter { claim in
                 claim.taskId == task.id && periodDays.contains { key($0) == claim.dateClaimedString }
             }.count
+            let taskParticipants = participants(of: task)
+            let participantDates = taskParticipants.compactMap { doneDates[task.id]?[$0] }
+            let streakDataGap = participantDates.count != taskParticipants.count
+            var fullCompletionDates = participantDates.first ?? []
+            for dates in participantDates.dropFirst() {
+                fullCompletionDates.formIntersection(dates)
+            }
+            let currentStreak = streakDataGap
+                ? 0
+                : MotivationSystem.streak(
+                    for: task,
+                    completionDates: fullCompletionDates,
+                    through: now(),
+                    calendar: calendar
+                ).days
             
             var summary = TaskPeriodSummary(
                 id: "\(task.id)_\(key(interval.start))_\(selectedPeriod.label)",
@@ -343,11 +358,12 @@ class CalendarViewModel: ObservableObject {
                 completionDays: completed,
                 targetDays: scheduled,
                 checkpointsClaimed: claims,
-                streakDays: task.consecutiveDaysCompleted,
+                streakDays: currentStreak,
                 maxStreakInPeriod: best
             )
             summary.isIncomplete = interval.contains(today)
             summary.isFirstPeriod = calendar.startOfDay(for: task.createdAt) >= interval.start
+            summary.streakDataGap = streakDataGap
             return summary
         }
     }

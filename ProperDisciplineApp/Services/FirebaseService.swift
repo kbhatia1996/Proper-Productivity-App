@@ -335,32 +335,520 @@ class FirebaseService: NSObject, ObservableObject {
     
     // MARK: - Task Completion
     
-    func markTaskComplete(taskId: String, pigeonId: String, date: String, isComplete: Bool) async {
+    @discardableResult
+    func markTaskComplete(taskId: String, pigeonId: String, date: String, isComplete: Bool) async -> Bool {
+        errorMessage = nil
         let completionId = "\(taskId)_\(pigeonId)_\(date)"
-        let ref = db.collection("task_completions").document(completionId)
-        
         do {
-            // Only count real state changes so repeated taps can't inflate the total
-            let previous = try await ref.getDocument().data()?["is_complete"] as? Bool ?? false
-            try await ref.setData([
-                "id": completionId,
-                "task_id": taskId,
-                "pigeon_id": pigeonId,
-                "date": date,
-                "is_complete": isComplete,
-                "created_at": Date(),
-                "updated_at": Date()
-            ])
-            
-            let delta = (isComplete ? 1 : 0) - (previous ? 1 : 0)
-            if delta != 0 {
-                try await db.collection("pigeons").document(pigeonId).updateData([
-                    "total_tasks_completed": FieldValue.increment(Int64(delta)),
-                    "last_active_at": Date()
-                ])
+            let taskSnapshot = try await db.collection("tasks").document(taskId).getDocument()
+            let task = try taskSnapshot.data(as: Task.self)
+            let nestSnapshot = try await db.collection("nests").document(task.nestId).getDocument()
+            let nest = try nestSnapshot.data(as: Nest.self)
+            let partnerId = task.taskType == .shared
+                ? nest.pigeons.first(where: { $0 != pigeonId })
+                : nil
+            let completionRef = db.collection("task_completions").document(completionId)
+            let pigeonRef = db.collection("pigeons").document(pigeonId)
+            let nestRef = db.collection("nests").document(task.nestId)
+            let partnerRef = partnerId.map { db.collection("task_completions").document("\(taskId)_\($0)_\(date)") }
+            let now = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 * 1_000).rounded(.down) / 1_000)
+            let nowVersion = String(Int64((now.timeIntervalSince1970 * 1_000).rounded(.down)))
+
+            try await runTransaction { transaction, errorPointer in
+                do {
+                    let completion = try transaction.getDocument(completionRef)
+                    let pigeonDocument = try transaction.getDocument(pigeonRef)
+                    let nestDocument = try transaction.getDocument(nestRef)
+                    let partnerDocument = try partnerRef.map { try transaction.getDocument($0) }
+                    guard pigeonDocument.exists, nestDocument.exists else {
+                        throw NSError(domain: "FirebaseService", code: 404, userInfo: [
+                            NSLocalizedDescriptionKey: "Your profile or nest could not be found."
+                        ])
+                    }
+
+                    let wasComplete = completion.data()?["is_complete"] as? Bool ?? false
+                    let changed = wasComplete != isComplete
+                    guard changed else { return nil }
+
+                    let partnerIsComplete = partnerDocument?.data()?["is_complete"] as? Bool == true
+                    let currentVersion = isComplete
+                        ? nowVersion
+                        : Self.transactionVersion(from: completion.data()?["updated_at"] ?? completion.data()?["created_at"])
+                            ?? "legacy"
+                    let personalLedgerRef = db.collection("coin_transactions")
+                        .document("checkin_\(completionId)_\(currentVersion)")
+                    let nestLedgerRef = db.collection("coin_transactions")
+                        .document("nest_checkin_\(completionId)_\(currentVersion)")
+                    let personalReversalRef = db.collection("coin_transactions")
+                        .document("reversal_checkin_\(completionId)_\(currentVersion)")
+                    let nestReversalRef = db.collection("coin_transactions")
+                        .document("reversal_nest_checkin_\(completionId)_\(currentVersion)")
+
+                    let hasPairHistory = task.taskType == .shared && partnerIsComplete && (isComplete || wasComplete)
+                    let pairVersion: String? = hasPairHistory
+                        ? [currentVersion, Self.transactionVersion(from: partnerDocument?.data()?["updated_at"]) ?? "legacy"]
+                            .sorted()
+                            .joined(separator: "_")
+                        : nil
+                    let togetherLedgerRef = pairVersion.map {
+                        db.collection("coin_transactions").document("together_\(taskId)_\(date)_\($0)")
+                    }
+                    let togetherReversalRef = pairVersion.map {
+                        db.collection("coin_transactions").document("reversal_together_\(taskId)_\(date)_\($0)")
+                    }
+                    let personalLedger = try transaction.getDocument(personalLedgerRef)
+                    let nestLedger = try transaction.getDocument(nestLedgerRef)
+                    let personalReversal = try transaction.getDocument(personalReversalRef)
+                    let nestReversal = try transaction.getDocument(nestReversalRef)
+                    let togetherLedger = try togetherLedgerRef.map { try transaction.getDocument($0) }
+                    let togetherReversal = try togetherReversalRef.map { try transaction.getDocument($0) }
+
+                    let createdAt = completion.data()?["created_at"] ?? now
+                    transaction.setData([
+                        "id": completionId,
+                        "task_id": taskId,
+                        "pigeon_id": pigeonId,
+                        "date": date,
+                        "is_complete": isComplete,
+                        "created_at": createdAt,
+                        "updated_at": now
+                    ], forDocument: completionRef)
+
+                    let delta = isComplete ? 1 : -1
+                    transaction.updateData([
+                        "total_tasks_completed": FieldValue.increment(Int64(delta)),
+                        "last_active_at": now
+                    ], forDocument: pigeonRef)
+
+                    guard isComplete else {
+                        if personalLedger.exists && !personalReversal.exists {
+                            transaction.updateData([
+                                "coin_balance": FieldValue.increment(Int64(-MotivationSystem.coinsPerCheckIn))
+                            ], forDocument: pigeonRef)
+                            transaction.setData([
+                                "pigeon_id": pigeonId,
+                                "nest_id": task.nestId,
+                                "scope": "pigeon",
+                                "amount": -MotivationSystem.coinsPerCheckIn,
+                                "reason": "check_in_reversal",
+                                "check_in_id": completionId,
+                                "created_at": now
+                            ], forDocument: personalReversalRef)
+                        }
+                        if nestLedger.exists && !nestReversal.exists {
+                            transaction.updateData([
+                                "coin_balance": FieldValue.increment(Int64(-MotivationSystem.sharedNestCoinsPerCheckIn))
+                            ], forDocument: nestRef)
+                            transaction.setData([
+                                "pigeon_id": pigeonId,
+                                "nest_id": task.nestId,
+                                "scope": "nest",
+                                "amount": -MotivationSystem.sharedNestCoinsPerCheckIn,
+                                "reason": "shared_check_in_reversal",
+                                "check_in_id": completionId,
+                                "created_at": now
+                            ], forDocument: nestReversalRef)
+                        }
+                        if let togetherLedgerRef,
+                           let togetherReversalRef,
+                           togetherLedger?.exists == true,
+                           togetherReversal?.exists == false {
+                            transaction.updateData([
+                                "coin_balance": FieldValue.increment(Int64(-MotivationSystem.togetherBonusCoins))
+                            ], forDocument: nestRef)
+                            transaction.setData([
+                                "pigeon_id": pigeonId,
+                                "nest_id": task.nestId,
+                                "scope": "nest",
+                                "amount": -MotivationSystem.togetherBonusCoins,
+                                "reason": "together_bonus_reversal",
+                                "check_in_id": "\(taskId)_\(date)",
+                                "created_at": now
+                            ], forDocument: togetherReversalRef)
+                        }
+                        return nil
+                    }
+                    let award = MotivationSystem.coinAward(
+                        taskType: task.taskType,
+                        newlyCompleted: true,
+                        completedMembers: 1 + (partnerIsComplete ? 1 : 0),
+                        participantCount: nest.pigeons.count
+                    )
+                    if !personalLedger.exists {
+                        transaction.updateData([
+                            "coin_balance": FieldValue.increment(Int64(award.pigeonCoins))
+                        ], forDocument: pigeonRef)
+                        transaction.setData([
+                            "pigeon_id": pigeonId,
+                            "nest_id": task.nestId,
+                            "scope": "pigeon",
+                            "amount": award.pigeonCoins,
+                            "reason": "check_in",
+                            "check_in_id": completionId,
+                            "created_at": now
+                        ], forDocument: personalLedgerRef)
+                    }
+
+                    if task.taskType == .shared && !nestLedger.exists {
+                        transaction.updateData([
+                            "coin_balance": FieldValue.increment(Int64(award.nestCoins))
+                        ], forDocument: nestRef)
+                        transaction.setData([
+                            "pigeon_id": pigeonId,
+                            "nest_id": task.nestId,
+                            "scope": "nest",
+                            "amount": award.nestCoins,
+                            "reason": "shared_check_in",
+                            "check_in_id": completionId,
+                            "created_at": now
+                        ], forDocument: nestLedgerRef)
+                    }
+
+                    if award.togetherBonusCoins > 0,
+                       let togetherLedgerRef,
+                       togetherLedger?.exists != true {
+                        transaction.updateData([
+                            "coin_balance": FieldValue.increment(Int64(award.togetherBonusCoins))
+                        ], forDocument: nestRef)
+                        transaction.setData([
+                            "pigeon_id": pigeonId,
+                            "nest_id": task.nestId,
+                            "scope": "nest",
+                            "amount": award.togetherBonusCoins,
+                            "reason": "together_bonus",
+                            "check_in_id": "\(taskId)_\(date)",
+                            "created_at": now
+                        ], forDocument: togetherLedgerRef)
+                    }
+
+                    return nil
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
+            }
+            await fetchNest(nestId: task.nestId)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func awardChest(checkInId: String, pigeonId: String, nestId: String, reward: ChestReward) async -> Bool {
+        errorMessage = nil
+        let eventRef = db.collection("coin_transactions").document("chest_\(checkInId)")
+        let pigeonRef = db.collection("pigeons").document(pigeonId)
+        let now = Date()
+        do {
+            let result = try await runTransaction { transaction, errorPointer in
+                do {
+                    let event = try transaction.getDocument(eventRef)
+                    let pigeon = try transaction.getDocument(pigeonRef)
+                    guard pigeon.exists else {
+                        throw NSError(domain: "FirebaseService", code: 404, userInfo: [
+                            NSLocalizedDescriptionKey: "Your profile could not be found."
+                        ])
+                    }
+                    if event.exists { return true }
+
+                    var ledger: [String: Any] = [
+                        "pigeon_id": pigeonId,
+                        "nest_id": nestId,
+                        "scope": "pigeon",
+                        "amount": 0,
+                        "reason": "checkpoint_chest",
+                        "check_in_id": checkInId,
+                        "created_at": now
+                    ]
+                    switch reward {
+                    case .coins(let amount):
+                        transaction.updateData([
+                            "coin_balance": FieldValue.increment(Int64(amount))
+                        ], forDocument: pigeonRef)
+                        ledger["amount"] = amount
+                        ledger["reward_type"] = "coins"
+                    case .cosmetic(let cosmetic):
+                        transaction.updateData([
+                            "unlocked_cosmetics": FieldValue.arrayUnion([cosmetic])
+                        ], forDocument: pigeonRef)
+                        ledger["reward_type"] = "cosmetic"
+                        ledger["reward_value"] = cosmetic
+                    case .streakShield:
+                        transaction.updateData([
+                            "streak_shields": FieldValue.increment(Int64(1))
+                        ], forDocument: pigeonRef)
+                        ledger["reward_type"] = "streak_shield"
+                    }
+                    transaction.setData(ledger, forDocument: eventRef)
+                    return true
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
+            }
+            guard let awarded = result as? Bool else {
+                errorMessage = "The checkpoint chest reward couldn't be confirmed."
+                return false
+            }
+            return awarded
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func purchaseShopItem(_ itemId: String, pigeonId: String, nestId: String) async -> Bool {
+        errorMessage = nil
+        let pigeonItems: [String: Int] = ["pigeon_aura": 60, "pigeon_crown": 100, "streak_shield": 40]
+        let nestItems: [String: Int] = ["nest_banner": 80]
+        let isNestItem = nestItems[itemId] != nil
+        guard let price = (isNestItem ? nestItems[itemId] : pigeonItems[itemId]) else {
+            errorMessage = "That shop item is unavailable."
+            return false
+        }
+        let balanceRef = isNestItem ? db.collection("nests").document(nestId) : db.collection("pigeons").document(pigeonId)
+        let pigeonRef = db.collection("pigeons").document(pigeonId)
+        let transactionRef = db.collection("coin_transactions").document("purchase_\(UUID().uuidString)")
+        let purchasedAt = Date()
+        do {
+            let result = try await runTransaction { transaction, errorPointer in
+                do {
+                    let document = try transaction.getDocument(balanceRef)
+                    let profile = try transaction.getDocument(pigeonRef)
+                    let priorPurchase = try transaction.getDocument(transactionRef)
+                    guard document.exists, profile.exists else {
+                        throw NSError(domain: "FirebaseService", code: 404, userInfo: [
+                            NSLocalizedDescriptionKey: "Your profile or nest could not be found."
+                        ])
+                    }
+                    let owned = document.data()?["unlocked_cosmetics"] as? [String] ?? []
+                    if itemId != "streak_shield" && owned.contains(itemId) { return false }
+                    let balance = document.data()?["coin_balance"] as? Int ?? 0
+                    guard balance >= price else {
+                        throw NSError(domain: "FirebaseService", code: 402, userInfo: [
+                            NSLocalizedDescriptionKey: "You need \(price - balance) more coins for this item."
+                        ])
+                    }
+                    guard !priorPurchase.exists else {
+                        throw NSError(domain: "FirebaseService", code: 409, userInfo: [
+                            NSLocalizedDescriptionKey: "This purchase was already recorded."
+                        ])
+                    }
+
+                    var fields: [String: Any] = [
+                        "coin_balance": FieldValue.increment(Int64(-price)),
+                        "updated_at": purchasedAt
+                    ]
+                    if itemId == "streak_shield" {
+                        transaction.updateData([
+                            "coin_balance": FieldValue.increment(Int64(-price)),
+                            "streak_shields": FieldValue.increment(Int64(1)),
+                            "last_active_at": purchasedAt
+                        ], forDocument: balanceRef)
+                    } else {
+                        fields["unlocked_cosmetics"] = FieldValue.arrayUnion([itemId])
+                        transaction.updateData(fields, forDocument: balanceRef)
+                    }
+                    transaction.setData([
+                        "pigeon_id": pigeonId,
+                        "nest_id": nestId,
+                        "scope": isNestItem ? "nest" : "pigeon",
+                        "amount": -price,
+                        "reason": "shop_purchase",
+                        "item_id": itemId,
+                        "created_at": purchasedAt
+                    ], forDocument: transactionRef)
+                    return true
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
+            }
+            guard let purchased = result as? Bool else {
+                errorMessage = "The shop purchase couldn't be confirmed."
+                return false
+            }
+            if !purchased {
+                errorMessage = "You already own that item."
+                return false
+            }
+            await fetchNest(nestId: nestId)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func useStreakShield(pigeonId: String, taskId: String, date: String) async -> Bool {
+        errorMessage = nil
+        let pigeonRef = db.collection("pigeons").document(pigeonId)
+        let shieldKey = "\(taskId)_\(date)"
+        let eventRef = db.collection("coin_transactions").document("shield_use_\(pigeonId)_\(shieldKey)")
+        do {
+            let result = try await runTransaction { transaction, errorPointer in
+                do {
+                    let profileSnapshot = try transaction.getDocument(pigeonRef)
+                    let event = try transaction.getDocument(eventRef)
+                    let profile = try profileSnapshot.data(as: Pigeon.self)
+                    guard profile.streakShields > 0 else {
+                        throw NSError(domain: "FirebaseService", code: 402, userInfo: [
+                            NSLocalizedDescriptionKey: "You don't have a streak shield available."
+                        ])
+                    }
+                    guard !profile.shieldedDates.contains(shieldKey), !event.exists else { return false }
+                    transaction.updateData([
+                        "streak_shields": FieldValue.increment(Int64(-1)),
+                        "shielded_dates": FieldValue.arrayUnion([shieldKey])
+                    ], forDocument: pigeonRef)
+                    transaction.setData([
+                        "pigeon_id": pigeonId,
+                        "nest_id": profile.nestId ?? "",
+                        "scope": "pigeon",
+                        "amount": 0,
+                        "reason": "streak_shield_used",
+                        "item_id": "streak_shield",
+                        "shielded_date": date,
+                        "task_id": taskId,
+                        "created_at": Date()
+                    ], forDocument: eventRef)
+                    return true
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
+            }
+            guard let used = result as? Bool else {
+                errorMessage = "The streak shield use couldn't be confirmed."
+                return false
+            }
+            if !used {
+                errorMessage = "A streak shield has already been used for this task and date."
+                return false
+            }
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func claimDeserving(task: Task, checkpoint: Checkpoint, pigeonId: String) async -> Bool {
+        errorMessage = nil
+        guard let completions = await fetchCompletions(taskId: task.id, pigeonId: pigeonId) else {
+            errorMessage = errorMessage ?? "Couldn't load check-ins to verify this checkpoint."
+            return false
+        }
+        guard completions.filter(\.isComplete).count >= checkpoint.dayThreshold else {
+            errorMessage = "Complete \(checkpoint.dayThreshold) check-ins to claim this deserving."
+            return false
+        }
+        let claimId = "\(task.id)_\(pigeonId)_\(checkpoint.id)"
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let claim = ClaimedDeserving(
+            id: claimId,
+            taskId: task.id,
+            deserving: checkpoint.deserving,
+            pigeonId: pigeonId,
+            dateClaimedString: formatter.string(from: Date()),
+            claimedAt: Date(),
+            taskType: task.taskType
+        )
+        let ref = db.collection("claimed_deservings").document(claimId)
+        do {
+            let existing = try await ref.getDocument()
+            guard !existing.exists else {
+                errorMessage = "This deserving has already been claimed."
+                return false
+            }
+            try await ref.setData(from: claim)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func unlockAchievement(_ type: Achievement.AchievementType, nestId: String, pigeonId: String) async {
+        errorMessage = nil
+        let pigeonRef = db.collection("pigeons").document(pigeonId)
+        let unlockedAt = Date()
+        do {
+            try await runTransaction { transaction, errorPointer in
+                do {
+                    let snapshot = try transaction.getDocument(pigeonRef)
+                    let pigeon = try snapshot.data(as: Pigeon.self)
+                    let achievementId = "\(pigeonId)_\(type.rawValue)"
+                    guard !pigeon.achievements.contains(where: { $0.id == achievementId }) else { return nil }
+                    let achievement = Achievement(
+                        id: achievementId,
+                        nestId: nestId,
+                        pigeonId: pigeonId,
+                        type: type,
+                        title: Self.achievementTitle(type),
+                        description: Self.achievementDescription(type),
+                        unlockedAt: unlockedAt
+                    )
+                    let encoded = try Firestore.Encoder().encode(achievement)
+                    transaction.updateData([
+                        "achievements": FieldValue.arrayUnion([encoded])
+                    ], forDocument: pigeonRef)
+                    return nil
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
             }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func achievementTitle(_ type: Achievement.AchievementType) -> String {
+        switch type {
+        case .firstCheckIn: return "First Flight"
+        case .firstSharedCompletion: return "In Sync"
+        case .sevenDayStreak: return "Seven-Day Momentum"
+        case .firstCheckpoint: return "First Milestone"
+        default: return "Milestone"
+        }
+    }
+
+    private static func achievementDescription(_ type: Achievement.AchievementType) -> String {
+        switch type {
+        case .firstCheckIn: return "Completed your first task check-in."
+        case .firstSharedCompletion: return "Completed a shared task with your nest."
+        case .sevenDayStreak: return "Kept a task streak alive for seven scheduled days."
+        case .firstCheckpoint: return "Reached your first task checkpoint."
+        default: return "Unlocked a productivity milestone."
+        }
+    }
+
+    private static func transactionVersion(from value: Any?) -> String? {
+        if let timestamp = value as? Timestamp {
+            let milliseconds = Int64(timestamp.seconds) * 1_000 + Int64(timestamp.nanoseconds / 1_000_000)
+            return String(milliseconds)
+        }
+        if let date = value as? Date {
+            return String(Int64((date.timeIntervalSince1970 * 1_000).rounded(.down)))
+        }
+        return nil
+    }
+
+    private func runTransaction(
+        _ updateBlock: @escaping (Transaction, NSErrorPointer) -> Any?
+    ) async throws -> Any? {
+        try await withCheckedThrowingContinuation { continuation in
+            db.runTransaction(updateBlock) { result, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: result)
+                }
+            }
         }
     }
     

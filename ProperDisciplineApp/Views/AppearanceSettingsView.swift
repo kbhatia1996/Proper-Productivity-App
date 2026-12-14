@@ -45,7 +45,7 @@ struct AppearanceSettingsView: View {
                     }
                     .tint(SoloLevellingTheme.brightGold)
 
-                    Text("Get one encouraging reminder at 7 PM when a deserving is one check-in away.")
+                    Text("Get one encouraging reminder at 7 PM when a deserving is one check-in away or a scheduled streak needs attention.")
                         .font(.system(size: 13))
                         .foregroundColor(SoloLevellingTheme.silverWhite.opacity(0.7))
 
